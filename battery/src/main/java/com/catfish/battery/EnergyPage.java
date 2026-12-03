@@ -49,13 +49,15 @@ final class EnergyPage extends FrameLayout {
         addView(card, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout head = ui.row();
+        if (ui.compact) head.setOrientation(LinearLayout.VERTICAL);
         head.setMinimumHeight(ui.dp(76));
         LinearLayout titles = ui.column();
         titles.addView(ui.title("Energy use"));
         kicker = ui.kicker();
         titles.addView(kicker);
-        head.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        head.addView(rangeRail());
+        head.addView(titles, ui.compact ? ChargingUi.fillWidth()
+                : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(ui.compact ? CompactPageLayout.horizontal(rangeRail()) : rangeRail());
         LinearLayout.LayoutParams headLp = ChargingUi.fillWidth();
         headLp.bottomMargin = ui.dp(20);
         card.addView(head, headLp);
@@ -64,7 +66,7 @@ final class EnergyPage extends FrameLayout {
         stats.setBackground(ui.box(ui.panel, ui.panelEdge, 20));
         String[] labels = { "Driving", "Overall, with parking", "Parked", "Regen", "Range achievement" };
         for (int i = 0; i < labels.length; i++) {
-            if (i > 0) stats.addView(ui.divider(true));
+            if (i > 0 && !ui.compact) stats.addView(ui.divider(true));
             LinearLayout tile = ui.column();
             tile.setPadding(ui.dp(28), ui.dp(22), ui.dp(28), ui.dp(22));
             TextView small = ui.label(22), strong = ui.big(42, 50), em = ui.oneLine(ui.text(20, ui.muted2, 400));
@@ -75,7 +77,11 @@ final class EnergyPage extends FrameLayout {
             tile.addView(strong);
             tile.addView(em);
             tiles.add(new TextView[] { small, strong, em });
-            stats.addView(tile, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (ui.compact) {
+                small.setSingleLine(false);
+                em.setSingleLine(false);
+                CompactPageLayout.addTile(ui, stats, tile, i);
+            } else stats.addView(tile, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
         LinearLayout.LayoutParams statsLp = ChargingUi.fillWidth();
         statsLp.bottomMargin = ui.dp(20);
@@ -224,6 +230,26 @@ final class EnergyPage extends FrameLayout {
     }
 
     private LinearLayout tripRow(String[] cells, boolean header) {
+        if (ui.compact) {
+            LinearLayout block = ui.column();
+            TextView title = ui.text(header ? 20 : 24, header ? ui.muted : ui.text, 700);
+            ChargingUi.set(title, cells[0]);
+            title.setPadding(0, ui.dp(12), 0, ui.dp(8));
+            block.addView(title, ChargingUi.fillWidth());
+            if (!header) {
+                String[] labels = { "Trip", "Distance", "Driving use", "Avg speed", "Regen", "Climate", "Achievement" };
+                LinearLayout grid = ui.column();
+                int shown = 0;
+                for (int i = 1; i < cells.length; i++) {
+                    if (i == 5 && VehicleProfile.thermalPowerNotReported()) continue;
+                    TextView value = ui.text(22, ui.text, 400);
+                    value.setText(I18n.f("%s: %s", I18n.t(labels[i]), cells[i]));
+                    CompactPageLayout.addTile(ui, grid, value, shown++);
+                }
+                block.addView(grid, ChargingUi.fillWidth());
+            }
+            return block;
+        }
         LinearLayout row = ui.row();
         row.setMinimumHeight(ui.dp(header ? 44 : 56));
         float[] weights = { 1.5f, 0.8f, 1.2f, 0.9f, 0.9f, 0.7f, 0.8f };

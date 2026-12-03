@@ -31,12 +31,13 @@ final class ChargingUi {
     static void background(Runnable work) { IO.execute(work); }
 
     final Context context;
-    final boolean night;
+    final boolean night, compact;
     final int card, cardEdge, panel, panelEdge, lineSoft, text, muted, muted2, accent, accent2, onAccent, good, warn,
             danger, track, surface, socLine, kwOut;
 
     ChargingUi(Context context) {
         this.context = context;
+        compact = ResponsiveUi.compact(context);
         UiPalette p = UiPalette.of(context);
         night = p.night;
         if (night) {

@@ -24,6 +24,7 @@ public final class UiSmokeInstrumentation extends Instrumentation {
     private volatile Activity current;
     private Bundle args;
     private final JSONArray captures = new JSONArray();
+    private final JSONArray capabilitySkips = new JSONArray();
 
     @Override public void onCreate(Bundle arguments) { args = arguments; start(); }
     @Override public void callActivityOnResume(Activity activity) {
@@ -76,6 +77,17 @@ public final class UiSmokeInstrumentation extends Instrumentation {
             });
             String[] pages = {"status", "cells", "energy", "charging", "history", "health", "data", "settings"};
             for (String page : pages) {
+                boolean supported = "cells".equals(page) ? capability("showsCellsView")
+                        : !"health".equals(page) || capability("showsHealthPage");
+                if (!supported) {
+                    onUi(() -> {
+                        int id = "cells".equals(page) ? R.id.battery_tab_cells : R.id.battery_tab_health;
+                        if (current.findViewById(id).getVisibility() != View.GONE)
+                            throw new AssertionError(page + " must be hidden when its capability is absent");
+                    });
+                    capabilitySkips.put(page);
+                    continue;
+                }
                 onUi(() -> {
                     int id = getTargetContext().getResources().getIdentifier("battery_tab_" + page, "id", getTargetContext().getPackageName());
                     View tab = current.findViewById(id);
@@ -96,7 +108,10 @@ public final class UiSmokeInstrumentation extends Instrumentation {
             sections.setAccessible(true);
             Method showView = accessibleMethod(settingsClass, "showView", String.class);
             for (String section : (String[]) sections.get(null)) {
-                onUi(() -> showView.invoke(settingsPage, section));
+                onUi(() -> {
+                    assertPageVisible("settings");
+                    showView.invoke(settingsPage, section);
+                });
                 capture("settings-" + section, current.getWindow().getDecorView());
             }
             final Dialog[] dialog = new Dialog[1];
@@ -115,6 +130,8 @@ public final class UiSmokeInstrumentation extends Instrumentation {
                 dialog[0] = (Dialog) f.get(settingsPage);
             });
             capture("odometer", dialog[0].getWindow().getDecorView());
+            final boolean compactBeforeKeyboard = compact();
+            final Activity keyboardActivity = current;
             onUi(() -> {
                 EditText edit = (EditText) find(dialog[0].getWindow().getDecorView(), v -> v instanceof EditText);
                 edit.requestFocus();
@@ -122,6 +139,12 @@ public final class UiSmokeInstrumentation extends Instrumentation {
             });
             SystemClock.sleep(1_200);
             capture("odometer-keyboard", dialog[0].getWindow().getDecorView());
+            onUi(() -> {
+                assertFullyVisible(find(dialog[0].getWindow().getDecorView(),
+                        v -> v instanceof TextView && translatedUnchecked("Cancel").contentEquals(((TextView) v).getText())), "Cancel above keyboard");
+                assertFullyVisible(find(dialog[0].getWindow().getDecorView(),
+                        v -> v instanceof TextView && translatedUnchecked("Save").contentEquals(((TextView) v).getText())), "Save above keyboard");
+            });
             onUi(() -> {
                 EditText edit = (EditText) find(dialog[0].getWindow().getDecorView(), v -> v instanceof EditText);
                 current.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(edit.getWindowToken(), 0);
@@ -131,9 +154,13 @@ public final class UiSmokeInstrumentation extends Instrumentation {
             if (!dialog[0].isShowing()) throw new AssertionError("Invalid signal was accepted");
             capture("odometer-validation", dialog[0].getWindow().getDecorView());
             clickText(dialog[0].getWindow().getDecorView(), translated("Cancel"));
+            if (current != keyboardActivity || compact() != compactBeforeKeyboard)
+                throw new AssertionError("Keyboard changed the activity or stable layout family");
+            checkRecreationState();
             onUi(() -> current.findViewById(R.id.battery_tab_status).performClick());
             result.putString("result", "PASS " + captures.length() + " captures");
             result.putString("views", captures.toString());
+            result.putString("capabilitySkips", capabilitySkips.toString());
             finish(Activity.RESULT_OK, result);
         } catch (Throwable e) {
             result.putString("failure", android.util.Log.getStackTraceString(e));
@@ -189,6 +216,8 @@ public final class UiSmokeInstrumentation extends Instrumentation {
         SystemClock.sleep(1_500); // allow the OEM compositor to present the new page before taking its screenshot
         onUi(() -> {
             if (!root.hasWindowFocus()) throw new AssertionError("Capture window is not focused: " + name);
+            if (root == current.getWindow().getDecorView())
+                assertPageVisible(name.startsWith("settings") ? "settings" : name);
         });
         // Some Android 9 OEM UiAutomation implementations return an old screenshot from another app.
         // Read the current display through screencap and still verify the actual focused window above.
@@ -212,7 +241,11 @@ public final class UiSmokeInstrumentation extends Instrumentation {
         }
         JSONObject entry = new JSONObject();
         onUi(() -> {
-            if (root == current.getWindow().getDecorView()) checkHeader();
+            if (root == current.getWindow().getDecorView()) {
+                assertPageVisible(name.startsWith("settings") ? "settings" : name);
+                checkHeader();
+                checkNavigationLayout();
+            }
             Rect area = new Rect();
             root.getWindowVisibleDisplayFrame(area);
             entry.put("name", name).put("visibleFrame", area.toShortString())
@@ -223,6 +256,25 @@ public final class UiSmokeInstrumentation extends Instrumentation {
         });
         captures.put(entry);
         Bundle progress = new Bundle(); progress.putString("capture", name); sendStatus(0, progress);
+    }
+
+    private void assertPageVisible(String expected) throws Exception {
+        String[] names = {"status", "cells", "energy", "charging", "history", "health", "data", "settings"};
+        int index = java.util.Arrays.asList(names).indexOf(expected);
+        if (index < 0) throw new AssertionError("No page expectation for " + expected);
+        if (!expected.equals(field(current, "page"))) throw new AssertionError("Unexpected active page for " + expected);
+        View[] pages = (View[]) field(current, "pages");
+        int visibleIndex = index < 2 ? 0 : index - 1;
+        for (int i = 0; i < pages.length; i++) {
+            if (pages[i].isShown() != (i == visibleIndex))
+                throw new AssertionError("Unexpected visible page " + i + " while capturing " + expected);
+        }
+        View page = pages[visibleIndex];
+        Rect bounds = new Rect();
+        if (page.getWidth() <= 0 || page.getHeight() <= 0 || !page.getGlobalVisibleRect(bounds))
+            throw new AssertionError("Page not laid out: " + expected);
+        if (index < 2 && (boolean) accessibleMethod(appClass("StatusPage"), "cellsShown").invoke(page) != (index == 1))
+            throw new AssertionError("Wrong pack subview for " + expected);
     }
 
     private void checkHeader() {
@@ -237,29 +289,209 @@ public final class UiSmokeInstrumentation extends Instrumentation {
         if (b.left - a.right > Math.ceil(12 * density)) throw new AssertionError("Status is not beside the title");
     }
 
+    private boolean capability(String name) throws Exception {
+        return (boolean) accessibleMethod(appClass("VehicleProfile"), name).invoke(null);
+    }
+
+    private boolean compact() throws Exception {
+        return (boolean) accessibleMethod(current.getClass(), "compactLayout").invoke(current);
+    }
+
+    private String translatedUnchecked(String text) {
+        try { return translated(text); } catch (Exception e) { throw new AssertionError(e); }
+    }
+
+    private static Object field(Object object, String name) throws Exception {
+        Field f = object.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(object);
+    }
+
+    private static void assertFullyVisible(View view, String name) {
+        Rect visible = new Rect();
+        if (view == null || !view.getGlobalVisibleRect(visible)
+                || visible.width() != view.getWidth() || visible.height() != view.getHeight())
+            throw new AssertionError(name + " is missing or clipped");
+    }
+
+    private void checkNavigationLayout() throws Exception {
+        View rail = current.findViewById(R.id.battery_tabs);
+        TextView title = current.findViewById(R.id.battery_app_title);
+        View content = current.findViewById(android.R.id.content);
+        if (content.getWidth() <= 0 || content.getHeight() <= 0
+                || compact() != (content.getHeight() > content.getWidth()))
+            throw new AssertionError("Layout family does not match the actual available window");
+        if (compact()) {
+            if (!(rail.getParent() instanceof android.widget.HorizontalScrollView))
+                throw new AssertionError("Portrait tabs must remain in a top scroll rail");
+            View scroll = (View) rail.getParent();
+            Rect tabRect = new Rect(), titleRect = new Rect();
+            if (!scroll.getGlobalVisibleRect(tabRect) || !title.getGlobalVisibleRect(titleRect)
+                    || tabRect.top < titleRect.bottom)
+                throw new AssertionError("Portrait navigation must occupy a separate row below the title");
+            ViewGroup tabs = (ViewGroup) rail;
+            for (int i = 0; i < tabs.getChildCount(); i++) {
+                View tab = tabs.getChildAt(i);
+                if (tab.isSelected()) assertFullyVisible(tab, "Selected portrait tab");
+            }
+        } else {
+            if (rail.getParent() instanceof android.widget.HorizontalScrollView)
+                throw new AssertionError("Landscape navigation unexpectedly changed layout");
+            // The old single-row contract remains strict for the verified landscape layouts.
+            Rect tabRect = new Rect(), titleRect = new Rect();
+            if (!rail.getGlobalVisibleRect(tabRect) || !title.getGlobalVisibleRect(titleRect)
+                    || tabRect.top >= titleRect.bottom || tabRect.bottom <= titleRect.top)
+                throw new AssertionError("Landscape title and navigation no longer share a row");
+        }
+    }
+
     private void checkPackNavigation(boolean cells) throws Exception {
         onUi(() -> {
-            if (!cells) {
+            boolean narrow = compact();
+            if (!cells && capability("showsPackSchematic")) {
                 View scale = find(current.getWindow().getDecorView(), v -> "pack_sensor_legend".equals(v.getTag()));
                 View facts = find(current.getWindow().getDecorView(), v -> "pack_temperature_facts".equals(v.getTag()));
-                Rect a = new Rect(), b = new Rect();
-                if (scale == null || facts == null || !scale.getGlobalVisibleRect(a) || !facts.getGlobalVisibleRect(b)
-                        || Math.abs(a.left - b.left) > 1 || Math.abs(a.right - b.right) > 1)
-                    throw new AssertionError("Temperature legend does not align with temperature facts");
+                if (!narrow) {
+                    Rect a = new Rect(), b = new Rect();
+                    if (scale == null || facts == null || !scale.getGlobalVisibleRect(a) || !facts.getGlobalVisibleRect(b)
+                            || Math.abs(a.left - b.left) > 1 || Math.abs(a.right - b.right) > 1)
+                        throw new AssertionError("Temperature legend does not align with temperature facts");
+                } else if (scale == null || facts == null || scale.getWidth() != facts.getWidth()) {
+                    throw new AssertionError("Portrait legend must retain its facts column width");
+                }
             }
             for (int id : new int[]{R.id.battery_tab_status, R.id.battery_tab_cells}) {
                 View button = current.findViewById(id);
-                Rect hit = new Rect();
-                if (button == null || !button.getGlobalVisibleRect(hit) || hit.width() != button.getWidth()
-                        || hit.height() != button.getHeight())
-                    throw new AssertionError("Pack navigation clipped");
+                if (button == null || button.getVisibility() != View.VISIBLE)
+                    throw new AssertionError("Missing pack navigation entry");
+                if (!narrow || button.isSelected()) assertFullyVisible(button, "Pack navigation");
                 if (button.getHeight() < 60 * button.getResources().getDisplayMetrics().density)
                     throw new AssertionError("Pack navigation touch target too small");
             }
-            View content = find(current.getWindow().getDecorView(), v -> v.getClass().getSimpleName().equals("StatusPage"));
+            View content = (View) field(current, "status");
             boolean shown = (boolean) accessibleMethod(content.getClass(), "cellsShown").invoke(content);
             if (shown != cells) throw new AssertionError("Selected tab does not match pack content");
+            if (narrow) {
+                View body=(View) field(content,"compactBody"), canvas=(View) field(content,cells?"cells":"schematic");
+                assertFullyVisible(body,"One-screen portrait body");
+                if(body.getHeight()<=0 || body.getHeight()!=canvas.getHeight() || body.getMeasuredHeight()!=body.getHeight())
+                    throw new AssertionError("Portrait viewport and canvas sizes differ");
+                float[][] boxes=(float[][]) accessibleMethod(canvas.getClass(),"portraitContentBounds").invoke(canvas);
+                for(int i=0;i<boxes.length;i++) {
+                    float[] box=boxes[i];
+                    if(box[0]<-.5 || box[1]<-.5 || box[2]>canvas.getWidth()+.5 || box[3]>canvas.getHeight()+.5
+                            || box[2]<box[0] || box[3]<box[1])
+                        throw new AssertionError("Portrait content is off-screen at "+i+": "+java.util.Arrays.toString(box)
+                                +" inside "+canvas.getWidth()+"x"+canvas.getHeight());
+                }
+                for(String fieldName:new String[]{"legend","compactCellFacts","compactTempFacts","compactCapacityFacts"}) {
+                    View summary=(View) field(content,fieldName);
+                    if(summary.isShown()) assertFullyVisible(summary,"Portrait bottom "+fieldName);
+                }
+                if(content.canScrollVertically(1)||content.canScrollVertically(-1)
+                        || find(content,v -> v instanceof android.widget.ScrollView)!=null)
+                    throw new AssertionError("Portrait pack pages must not require vertical scrolling");
+            }
+            if (!cells) {
+                View schematic = (View) field(content, "schematic"), flow = (View) field(content, "flow");
+                if (schematic.getParent() != flow.getParent() || schematic.getWidth() != flow.getWidth()
+                        || schematic.getHeight() != flow.getHeight() || schematic.getWidth() <= 0 || schematic.getHeight() <= 0)
+                    throw new AssertionError("Schematic and flow no longer share one viewport");
+            } else if (!capability("showsCellsView")) {
+                View canvas = (View) field(content, "cells");
+                Object model = field(canvas, "model");
+                if (model == null || !((java.util.List<?>) field(model, "modules")).isEmpty()
+                        || !((java.util.List<?>) field(model, "sensors")).isEmpty())
+                    throw new AssertionError("Unsupported cell data must show an empty state, not invented modules");
+            }
         });
+    }
+
+    /** Recreate with an unsaved decimal draft; no Save action or persistent preference mutation is performed. */
+    private void checkRecreationState() throws Exception {
+        final Bundle[] baseline = new Bundle[2];
+        final boolean[] hadPrices = new boolean[1];
+        final String[] regionBefore = new String[1];
+        final boolean wasCompact = compact();
+        final String savedBefore = new JSONObject((String) accessibleMethod(appClass("BatteryDataHub"), "settingsJson")
+                .invoke(null)).getJSONObject("settings").toString();
+        onUi(() -> {
+            Object settings = field(current, "settings"), status = field(current, "status");
+            baseline[0] = (Bundle) accessibleMethod(settings.getClass(), "saveUiState").invoke(settings);
+            baseline[1] = (Bundle) accessibleMethod(status.getClass(), "saveUiState").invoke(status);
+            hadPrices[0] = field(settings, "prices") != null;
+            regionBefore[0] = ((TextView[]) field(settings, "summaries"))[2].getText().toString();
+        });
+        try {
+            onUi(() -> {
+                current.findViewById(R.id.battery_tab_settings).performClick();
+                View settings = (View) field(current, "settings");
+                accessibleMethod(settings.getClass(), "showView", String.class).invoke(settings, "prefs");
+                EditText edit = (EditText) find(settings, v -> v instanceof EditText
+                        && "AC charging loss".contentEquals(v.getContentDescription() == null ? "" : v.getContentDescription()));
+                if (edit == null) throw new AssertionError("Missing AC loss draft field");
+                edit.setText("12.");
+                Object status = field(current, "status"), schematic = field(status, "schematic");
+                accessibleMethod(schematic.getClass(), "restoreCardPage", int.class).invoke(schematic, 2);
+            });
+            Activity before = current;
+            onUi(before::recreate);
+            long deadline = SystemClock.elapsedRealtime() + 15_000;
+            while (current == before && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(100);
+            if (current == before) throw new AssertionError("Activity did not recreate");
+            SystemClock.sleep(1_000);
+            if (hadPrices[0]) {
+                final boolean[] restoredPrices = new boolean[1];
+                long pricesDeadline = SystemClock.elapsedRealtime() + 5_000;
+                do {
+                    onUi(() -> restoredPrices[0] = field(field(current, "settings"), "prices") != null);
+                    if (!restoredPrices[0]) SystemClock.sleep(100);
+                } while (!restoredPrices[0] && SystemClock.elapsedRealtime() < pricesDeadline);
+                if (!restoredPrices[0]) throw new AssertionError("Reference prices lost while restoring unsaved settings");
+            }
+            onUi(() -> {
+                if (compact() != wasCompact) throw new AssertionError("Recreate changed the stable window layout");
+                if (!current.findViewById(R.id.battery_tab_settings).isSelected())
+                    throw new AssertionError("Selected top-level page lost on recreate");
+                Object settings = field(current, "settings"), form = field(settings, "form");
+                if (!"12.".equals(field(form, "lossAc")) || !(boolean) field(settings, "dirty")
+                        || (int) field(settings, "currentSection") != 3)
+                    throw new AssertionError("Unsaved decimal draft or settings section lost on recreate");
+                if (hadPrices[0]) {
+                    String restoredRegion = ((TextView[]) field(settings, "summaries"))[2].getText().toString();
+                    if (!regionBefore[0].equals(restoredRegion))
+                        throw new AssertionError("Reference region summary changed on recreate: " + regionBefore[0] + " -> " + restoredRegion);
+                }
+                Object schematic = field(field(current, "status"), "schematic");
+                if ((int) accessibleMethod(schematic.getClass(), "cardPage").invoke(schematic) != 2)
+                    throw new AssertionError("Schematic card destination lost on recreate");
+            });
+            capture("settings-recreated-draft", current.getWindow().getDecorView());
+            String savedAfter = new JSONObject((String) accessibleMethod(appClass("BatteryDataHub"), "settingsJson")
+                    .invoke(null)).getJSONObject("settings").toString();
+            if (!savedBefore.equals(savedAfter)) throw new AssertionError("Unsaved test draft reached persistent settings");
+            if (wasCompact) {
+                // A full-screen schematic must also measure correctly when it is the first page after recreation.
+                // The same constructor path runs after the separate day/night test changes the theme.
+                onUi(() -> current.findViewById(R.id.battery_tab_status).performClick());
+                SystemClock.sleep(400);
+                checkPackNavigation(false);
+                Activity packBefore = current;
+                onUi(packBefore::recreate);
+                long packDeadline = SystemClock.elapsedRealtime() + 15_000;
+                while (current == packBefore && SystemClock.elapsedRealtime() < packDeadline) SystemClock.sleep(100);
+                if (current == packBefore) throw new AssertionError("Schematic Activity did not recreate");
+                SystemClock.sleep(400);
+                onUi(() -> assertPageVisible("status"));
+                checkPackNavigation(false);
+            }
+        } finally {
+            onUi(() -> {
+                Object settings = field(current, "settings"), status = field(current, "status");
+                accessibleMethod(settings.getClass(), "restoreUiState", Bundle.class).invoke(settings, baseline[0]);
+                accessibleMethod(status.getClass(), "restoreUiState", Bundle.class).invoke(status, baseline[1]);
+            });
+        }
     }
 
     private void sendPng(String name, Bitmap bitmap) {

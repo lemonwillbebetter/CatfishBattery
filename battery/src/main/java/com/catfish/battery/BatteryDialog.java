@@ -67,13 +67,21 @@ final class BatteryDialog {
                 ui.night ? 0x59F2B86D : 0,
                 999));
         ChargingUi.set(pill, "●  " + I18n.t("Waiting for authorization"));
-        head.addView(pill, ChargingUi.wrap());
+        if (ui.compact) {
+            LinearLayout titleColumn = ui.column();
+            head.removeView(titles);
+            titleColumn.addView(titles, ChargingUi.fillWidth());
+            titleColumn.addView(pill, ChargingUi.wrap());
+            head.addView(titleColumn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        } else head.addView(pill, ChargingUi.wrap());
         card.addView(head, ChargingUi.fillWidth());
 
         // Concise status explanation
         TextView desc = ui.text(23, ui.night ? 0xFFC7D9E8 : 0xFF334A60, 400);
         desc.setLineSpacing(ui.dp(6), 1f);
-        ChargingUi.set(desc, "EVCC has not granted read permission yet. Until then, the app reads available data through built-in channels.");
+        ChargingUi.set(desc, VehicleProfile.usesEvccOnlySignals()
+                ? "Authorize Read-only access in EVCC, then return here to receive data."
+                : "EVCC has not granted read permission yet. Until then, the app reads available data through built-in channels.");
         LinearLayout.LayoutParams descLp = ChargingUi.fillWidth();
         descLp.topMargin = ui.dp(24);
         card.addView(desc, descLp);
@@ -111,6 +119,19 @@ final class BatteryDialog {
         authLp.leftMargin = ui.dp(16);
         actions.addView(auth, authLp);
 
+        if (ui.compact) {
+            // The assurance stays above the two actions, so long translated labels do not squeeze the buttons.
+            View first = actions.getChildAt(0);
+            actions.removeView(first);
+            if (first instanceof TextView) modal.frame.addView(first, ChargingUi.fillWidth());
+            for (int i = 0; i < actions.getChildCount(); i++) {
+                View child = actions.getChildAt(i);
+                if (child instanceof Button) { ((Button) child).setMinWidth(0); ((Button) child).setMinimumWidth(0); }
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lp.leftMargin = i == 0 ? 0 : ui.dp(12);
+                child.setLayoutParams(lp);
+            }
+        }
         modal.frame.addView(actions, actionsLp);
         modal.dialog.show();
         return modal.dialog;
@@ -171,6 +192,19 @@ final class BatteryDialog {
         saveLp.leftMargin = ui.dp(16);
         actions.addView(save, saveLp);
 
+        if (ui.compact) {
+            // The assurance stays above the two actions, so long translated labels do not squeeze the buttons.
+            View first = actions.getChildAt(0);
+            actions.removeView(first);
+            if (first instanceof TextView) modal.frame.addView(first, ChargingUi.fillWidth());
+            for (int i = 0; i < actions.getChildCount(); i++) {
+                View child = actions.getChildAt(i);
+                if (child instanceof Button) { ((Button) child).setMinWidth(0); ((Button) child).setMinimumWidth(0); }
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lp.leftMargin = i == 0 ? 0 : ui.dp(12);
+                child.setLayoutParams(lp);
+            }
+        }
         modal.frame.addView(actions, actionsLp);
         modal.dialog.show();
         return modal.dialog;
@@ -205,7 +239,7 @@ final class BatteryDialog {
         bg.setCornerRadius(ui.dp(28));
         bg.setStroke(Math.max(1, ui.dp(1)), ui.night ? 0x3D4CC9F0 : ui.cardEdge);
         frame.setBackground(bg);
-        frame.setPadding(ui.dp(40), ui.dp(34), ui.dp(40), ui.dp(32));
+        frame.setPadding(ui.dp(ui.compact ? 24 : 40), ui.dp(ui.compact ? 24 : 34), ui.dp(ui.compact ? 24 : 40), ui.dp(ui.compact ? 24 : 32));
 
         // Only the body scrolls in a short window. Actions remain outside it and visible above the keyboard.
         LinearLayout card = ui.column();
@@ -214,10 +248,11 @@ final class BatteryDialog {
         scroll.addView(card, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         frame.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        int maxWidth = context.getResources().getDisplayMetrics().widthPixels - ui.dp(96);
+        int margin = ui.dp(ui.compact ? 24 : 48);
+        int maxWidth = ResponsiveUi.width(context) - margin * 2;
         FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
                 Math.min(ui.dp(widthDp), Math.max(1, maxWidth)), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        cardLp.leftMargin = cardLp.rightMargin = ui.dp(48);
+        cardLp.leftMargin = cardLp.rightMargin = margin;
         cardLp.topMargin = cardLp.bottomMargin = ui.dp(24);
         root.addView(frame, cardLp);
 

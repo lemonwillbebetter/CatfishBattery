@@ -43,9 +43,10 @@ final class HealthPage extends FrameLayout {
         ui = new ChargingUi(context);
         prefs = context.getSharedPreferences("battery_ui", Context.MODE_PRIVATE);
         LinearLayout card = ui.card();
-        addView(card, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        CompactPageLayout.attachScrollable(this, card, ui.compact);
 
         LinearLayout head = ui.row();
+        if (ui.compact) head.setOrientation(LinearLayout.VERTICAL);
         head.setMinimumHeight(ui.dp(76));
         LinearLayout titles = ui.column();
         titles.addView(ui.title("Battery health"));
@@ -59,7 +60,8 @@ final class HealthPage extends FrameLayout {
             android.widget.Toast.makeText(context, I18n.t("Reading the BECM (Park only)…"), android.widget.Toast.LENGTH_SHORT).show();
         });
         titles.addView(kicker);
-        head.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(titles, ui.compact ? ChargingUi.fillWidth()
+                : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout rail = ui.row();
         rail.setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
         rail.setBackground(ui.box(ui.panel, ui.panelEdge, 999));
@@ -76,10 +78,11 @@ final class HealthPage extends FrameLayout {
         card.addView(head, headLp);
 
         FrameLayout body = new FrameLayout(context);
-        card.addView(body, ChargingUi.fillHeight());
+        card.addView(body, ui.compact ? ChargingUi.fillWidth() : ChargingUi.fillHeight());
 
         // Simple: the number on the left, the rates (or the collecting note) on the right
         LinearLayout simpleRow = ui.row();
+        if (ui.compact) simpleRow.setOrientation(LinearLayout.VERTICAL);
         simpleRow.setGravity(Gravity.NO_GRAVITY);
         LinearLayout left = ui.column();
         left.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -95,14 +98,16 @@ final class HealthPage extends FrameLayout {
         center.addView(soh, ChargingUi.wrap());
         center.addView(verdict, ChargingUi.wrap());
         dial.addView(center, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        left.addView(dial, new LinearLayout.LayoutParams(ui.dp(520), 0, 1f));
+        left.addView(dial, ui.compact ? new LinearLayout.LayoutParams(-1, ui.dp(340))
+                : new LinearLayout.LayoutParams(ui.dp(520), 0, 1f));
         meta = ui.text(22, ui.muted, 400);
         meta.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams metaLp = ChargingUi.fillWidth();
         metaLp.topMargin = ui.dp(16);
         left.addView(meta, metaLp);
-        simpleRow.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        simpleRow.addView(ui.space(24, 1));
+        simpleRow.addView(left, ui.compact ? ChargingUi.fillWidth()
+                : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        simpleRow.addView(ui.compact ? ui.space(1, 24) : ui.space(24, 1));
 
         FrameLayout right = new FrameLayout(context);
         LinearLayout rateCol = ui.column();
@@ -110,7 +115,7 @@ final class HealthPage extends FrameLayout {
         rateYear = tile(rateCol, "PER TIME");
         projection = tile(rateCol, "PROJECTION");
         rates = rateCol;
-        right.addView(rateCol, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        right.addView(rateCol, new LayoutParams(-1, ui.compact ? -2 : -1));
         LinearLayout collectCol = ui.column();
         collectCol.setGravity(Gravity.CENTER_VERTICAL);
         collectCol.setPadding(ui.dp(32), ui.dp(28), ui.dp(32), ui.dp(28));
@@ -140,14 +145,16 @@ final class HealthPage extends FrameLayout {
         sinceNew = ui.text(34, ui.text, 650);
         collectCol.addView(sinceNew, margins(ChargingUi.fillWidth(), 12));
         collect = collectCol;
-        right.addView(collectCol, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        simpleRow.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.4f));
+        right.addView(collectCol, new LayoutParams(-1, ui.compact ? -2 : -1));
+        simpleRow.addView(right, ui.compact ? ChargingUi.fillWidth()
+                : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.4f));
         simple = simpleRow;
-        body.addView(simpleRow, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        body.addView(simpleRow, new LayoutParams(-1, ui.compact ? -2 : -1));
 
         // Expert: three trend charts over the latest readings
         LinearLayout expertCol = ui.column();
         LinearLayout charts = ui.row();
+        if (ui.compact) charts.setOrientation(LinearLayout.VERTICAL);
         charts.setGravity(Gravity.NO_GRAVITY);
         byTime = new HealthChartView(context, ui, "SOH vs date", "", 365.2425, "%/year", "");
         byKm = new HealthChartView(context, ui, "SOH vs distance", "", 10_000, "%/10k km", "");
@@ -157,19 +164,21 @@ final class HealthPage extends FrameLayout {
         byUsable.setYUnit(" kWh");
         HealthChartView[] all = { byTime, byKm, byDiff, byUsable };
         for (int i = 0; i < all.length; i++) {
-            if (i > 0) charts.addView(ui.space(20, 1));
+            if (i > 0) charts.addView(ui.compact ? ui.space(1, 20) : ui.space(20, 1));
             ui.panel(all[i]);
-            charts.addView(all[i], ChargingUi.weight(1));
+            charts.addView(all[i], ui.compact ? new LinearLayout.LayoutParams(-1, ui.dp(320)) : ChargingUi.weight(1));
         }
-        expertCol.addView(charts, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.25f));
+        expertCol.addView(charts, ui.compact ? ChargingUi.fillWidth()
+                : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.25f));
         table = ui.column();
         table.setPadding(ui.dp(24), ui.dp(14), ui.dp(24), ui.dp(14));
         ui.panel(table);
-        LinearLayout.LayoutParams tableLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        LinearLayout.LayoutParams tableLp = ui.compact ? ChargingUi.fillWidth()
+                : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         tableLp.topMargin = ui.dp(20);
         expertCol.addView(table, tableLp);
         expert = expertCol;
-        body.addView(expertCol, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        body.addView(expertCol, new LayoutParams(-1, ui.compact ? -2 : -1));
 
         showExpert("expert".equals(prefs.getString(PREF_VIEW, "simple")));
     }
@@ -254,6 +263,26 @@ final class HealthPage extends FrameLayout {
     }
 
     private LinearLayout tableRow(String[] cells, boolean header) {
+        if (ui.compact) {
+            LinearLayout block = ui.column();
+            if (header) {
+                TextView title = ui.label(20);
+                ChargingUi.set(title, "Date");
+                block.addView(title);
+                return block;
+            }
+            TextView title = ui.text(24, ui.text, 700);
+            title.setText(I18n.f("%s · %s", cells[0], cells[1]));
+            title.setPadding(0, ui.dp(12), 0, ui.dp(8));
+            block.addView(title);
+            String[] labels = { "Date", "SOH", "Source", "Odometer", "V diff" };
+            for (int i = 2; i < cells.length; i++) {
+                TextView detail = ui.text(22, ui.muted, 400);
+                detail.setText(I18n.f("%s: %s", I18n.t(labels[i]), cells[i]));
+                block.addView(detail, ChargingUi.fillWidth());
+            }
+            return block;
+        }
         LinearLayout row = ui.row();
         row.setMinimumHeight(ui.dp(header ? 44 : 50));
         float[] weights = { 1.3f, 1f, 1f, 1.1f, 0.9f };
@@ -284,7 +313,8 @@ final class HealthPage extends FrameLayout {
         tile.addView(k);
         TextView value = ui.text(40, ui.text, 650);
         tile.addView(value, margins(ChargingUi.fillWidth(), 10));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        LinearLayout.LayoutParams lp = ui.compact ? ChargingUi.fillWidth()
+                : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         if (column.getChildCount() > 0) lp.topMargin = ui.dp(20);
         column.addView(tile, lp);
         return value;

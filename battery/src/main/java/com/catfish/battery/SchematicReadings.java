@@ -78,8 +78,9 @@ final class SchematicReadings {
 
     /** "391.5 V × 2.7 A = 1.1 kW OUT": the pack's volts times amps, then the power with its direction. */
     static String powerLine(double volts, double amps) {
-        return UiFormat.fixed(volts,1," V") + " \u00d7 " + UiFormat.fixed(VehicleProfile.hasVerifiedCurrentDirection() ? Math.abs(amps) : amps,1," A") + " = "
-                + packPower(volts * amps);
+        boolean directed = VehicleProfile.hasVerifiedCurrentDirection();
+        String operands = UiFormat.fixed(volts,1," V") + " \u00d7 " + UiFormat.fixed(directed ? Math.abs(amps) : amps,1," A");
+        return (VehicleProfile.showsBasicPackElectricalReadings() ? "|" + operands + "|" : operands) + " = " + packPower(volts * amps);
     }
 
     static final int V2L_BLUE = 0xff4aa3ff;
@@ -95,7 +96,7 @@ final class SchematicReadings {
         JSONObject flow = data.optJSONObject("flow");
         double v2lW = opt(flow,"v2lV",0,300) * opt(flow,"v2lA",0,100);
         if (v2lW >= 50) return INLET_V2L;
-        String kind = flow == null ? "" : flow.optString("dx11ChargingKind");
+        String kind = chargingKind(flow);
         if ("dc".equals(kind)) return INLET_DC;
         if ("ac".equals(kind)) return INLET_AC;
         if (!VehicleProfile.hasVerifiedCurrentDirection()) return INLET_NONE;
@@ -105,13 +106,20 @@ final class SchematicReadings {
         return FlowGeometry.plugged(opt(flow,"obcHandle",0,11),Double.NaN) ? INLET_AC : INLET_NONE;
     }
 
+    /** A canonical reported state takes precedence even when unavailable; don't borrow a stale legacy state. */
+    static String chargingKind(JSONObject flow) {
+        if (flow == null) return "";
+        return flow.optString(flow.has("reportedChargingKind") ? "reportedChargingKind" : "dx11ChargingKind", "");
+    }
+
     private static double opt(JSONObject o, String key, double lo, double hi) {
         double v = o == null ? Double.NaN : o.optDouble(key, Double.NaN);
         return v >= lo && v <= hi ? v : Double.NaN;
     }
 
     static String packPower(double watts) {
-        if (!VehicleProfile.hasVerifiedCurrentDirection()) return UiFormat.power(watts);
+        if (!VehicleProfile.hasVerifiedCurrentDirection())
+            return UiFormat.power(VehicleProfile.showsBasicPackElectricalReadings() ? Math.abs(watts) : watts);
         double absolute = Math.abs(watts);
         return UiFormat.power(absolute) + (absolute >= 30 ? " " + I18n.t(watts < 0 ? "IN" : "OUT") : "");
     }

@@ -11,7 +11,7 @@ final class SchematicData {
     final SchematicReadings.Band[] cellBands, sensorBands;
     final SchematicReadings.Cells extremes;
     final boolean hvOn, dcOn, plugged, dcPlug, charging, streamLive;
-    final String soc, soh, packPower, range, packVA, loadsTitle, dcState, dcHigh, dcLow, dcInPower, dcOutPower, dcEfficiency,
+    final String soc, soh, packPower, packVoltage, packCurrent, packPowerTitle, range, packVA, loadsTitle, dcState, dcHigh, dcLow, dcInPower, dcOutPower, dcEfficiency,
             dcInVA, dcOutVA, lvVoltNote,
             lvSoc, lvVoltage, lvState, chargePower, chargeNote,
             kicker, powerLine, chargeTitle, chargeEta, socTarget, chargeAdded, inletName, inletValue;
@@ -82,13 +82,14 @@ final class SchematicData {
         double amps = number(current,"battCurrentA",-1000,1000);
         double watts = volts * amps;
         boolean knownDirection = VehicleProfile.hasVerifiedCurrentDirection();
+        boolean basicElectricals = VehicleProfile.showsBasicPackElectricalReadings();
         boolean into = knownDirection && amps < -.5, out = knownDirection && amps > .5;
         inlet = SchematicReadings.inlet(data);
         boolean reportedCharge = inlet == SchematicReadings.INLET_AC || inlet == SchematicReadings.INLET_DC;
-        String dx11Kind = flow == null ? "" : flow.optString("dx11ChargingKind");
-        dcPlug = "dc".equals(dx11Kind) || (!knownDirection ? inlet == SchematicReadings.INLET_DC : plugged(number(flow,"dcHandle",0,5)));
+        String chargingKind = SchematicReadings.chargingKind(flow);
+        dcPlug = "dc".equals(chargingKind) || (!knownDirection ? inlet == SchematicReadings.INLET_DC : plugged(number(flow,"dcHandle",0,5)));
         plugged = reportedCharge || (knownDirection && (dcPlug || plugged(number(flow,"obcHandle",0,11))));
-        charging = !knownDirection ? reportedCharge : ("dc".equals(dx11Kind) || "ac".equals(dx11Kind) || (plugged && into));
+        charging = !knownDirection ? reportedCharge : ("dc".equals(chargingKind) || "ac".equals(chargingKind) || (plugged && into));
         hvOn = out || into && !plugged;
         Object dcdcOn = current == null ? null : current.opt("dcdcOn");
         dcOn = Boolean.TRUE.equals(dcdcOn);
@@ -131,10 +132,13 @@ final class SchematicData {
         lvSoc = UiFormat.fixed(number(current,"socRaw",0,100),0," %");
         lvSocShare = number(current,"socRaw",0,100) / 100;
         packPower = SchematicReadings.packPower(watts);
+        packVoltage = UiFormat.fixed(volts,1," V");
+        packCurrent = UiFormat.fixed(amps,1," A");
+        packPowerTitle = I18n.t(basicElectricals ? "Electrical power (absolute)" : "Pack power");
         powerIn = into;
         range = Double.isFinite(km) ? "≈ " + UiFormat.fixed(km,0," km") : "";
         packTag = packTag(data) + (Double.isFinite(shown) && Double.isFinite(bmsSoc) ? " \u00b7 BMS " + UiFormat.fixed(bmsSoc,1," %") : "");
-        packVA = UiFormat.fixed(volts,1," V") + " · " + UiFormat.fixed(amps,1," A");
+        packVA = packVoltage + " · " + packCurrent;
         double v2lW = number(flow,"v2lV",0,300) * number(flow,"v2lA",0,100);
         String unpluggedInput = SchematicReadings.unpluggedInputState(number(hy,"engineRpm",0,10000));
         loadsTitle = inlet == SchematicReadings.INLET_V2L ? I18n.t("Power out") + " \u00b7 V2L " + UiFormat.power(v2lW)
@@ -161,6 +165,10 @@ final class SchematicData {
                 : dcOn && Double.isFinite(lv) ? SchematicReadings.Band.GOOD : SchematicReadings.Band.WAIT;
         double charger = dcPlug ? number(current,"dcChargeKw",0,400) * 1000
                 : number(flow,"obcV",0,1000) * number(flow,"obcA",0,1000);
+        // This optional power is already gated by a reported active charging state in the source adapter.
+        // Its current sign is not assumed to match the pack's convention.
+        double workPower = reportedCharge ? number(flow,"chargingWorkKw",0,400) : Double.NaN;
+        if (Double.isFinite(workPower)) charger = workPower * 1000;
         chargePower = UiFormat.power(Double.isFinite(charger) ? charger : charging && knownDirection ? -watts : Double.NaN);
         double socNow = number(current,"soc",0,100), target = number(flow,"targetSoc",1,100);
         double eta = charging ? number(flow,"chargeEtaMin",0,1440) : Double.NaN;
@@ -227,9 +235,10 @@ final class SchematicData {
         rangeFulls(rangeValues,rangeFull,rangeFullNotes,rangeShare,number(vehicle,"ratedKm",1,2000),
                 signalValue(current == null ? null : current.optJSONObject("signals"),"FULL_RANGE",1,2000),number(flow,"targetSoc",1,100),
                 number(use,"km",0,1e7) >= EnergyModel.REAL_MIN_KM && Double.isFinite(usable) && Double.isFinite(whPerKm) ? usable / whPerKm : Double.NaN);
-        packKw = watts / 1000;
+        // Unknown current direction is still a valid electrical reading, not proof of charge or drive power.
+        packKw = (basicElectricals ? Math.abs(watts) : watts) / 1000;
         packKwText = Double.isNaN(packKw) ? UiFormat.MISSING
-                : (packKw >= .05 ? "+" : packKw <= -.05 ? "\u2212" : "") + String.format(java.util.Locale.US,"%.1f",Math.abs(packKw));
+                : (basicElectricals ? "" : (packKw >= .05 ? "+" : packKw <= -.05 ? "\u2212" : "")) + String.format(java.util.Locale.US,"%.1f",Math.abs(packKw));
         powerState = charging ? "Charging" : !knownDirection || Double.isNaN(watts) ? "" : into && !plugged ? unpluggedInput : out ? "In use" : "Idle";
         double maxNo = number(flow,"cellMaxNo",1,cellCount);
         highCell = Double.isNaN(maxNo) ? 0 : (int) maxNo; // the BMS's highest cell (HvBattVoltMaxSerlNr)

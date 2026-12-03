@@ -68,6 +68,15 @@ final class SwipePager {
         moving = true;
     }
 
+    /** Restore a destination without replaying a gesture during activity recreation. */
+    void restore(int to) {
+        page = Math.max(0, Math.min(pages - 1, to));
+        offset = -page * width;
+        velocity = 0;
+        dragging = moving = false;
+        lastMs = -1;
+    }
+
     void step(long nowMs) {
         if (!moving || dragging) { lastMs = nowMs; return; }
         float dt = lastMs < 0 ? 0 : Math.min(MAX_DT, (nowMs - lastMs) / 1000f);

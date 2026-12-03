@@ -79,6 +79,29 @@ final class ChargeEntryDialog extends FrameLayout {
         return false;
     }
 
+    static android.os.Bundle saveUiState(Activity activity) {
+        ViewGroup root = activity.findViewById(android.R.id.content);
+        for (int i = 0; i < root.getChildCount(); i++) {
+            if (!(root.getChildAt(i) instanceof ChargeEntryDialog)) continue;
+            ChargeEntryDialog d = (ChargeEntryDialog) root.getChildAt(i);
+            android.os.Bundle out = new android.os.Bundle();
+            out.putLong("start", d.start); out.putBoolean("prompted", d.prompted);
+            out.putString("kwh", d.text[KWH]); out.putString("paid", d.text[PAID]);
+            out.putString("charger", d.charger); out.putInt("active", d.active);
+            return out;
+        }
+        return null;
+    }
+
+    void restoreUiState(android.os.Bundle state) {
+        if (state == null || state.getLong("start") != start) return;
+        text[KWH] = state.getString("kwh", ""); text[PAID] = state.getString("paid", "");
+        charger = state.getString("charger", charger);
+        buildChargerChips();
+        activate(state.getInt("active") == PAID ? PAID : KWH);
+        refresh();
+    }
+
     private ChargeEntryDialog(Activity activity, JSONObject session, HistoryModel.Picker picker, ChargingCost cost,
                               boolean prompted, Runnable onChange) {
         super(activity);
@@ -113,8 +136,10 @@ final class ChargeEntryDialog extends FrameLayout {
         card.setClickable(true);
         card.setBackground(ui.box(ui.night ? 0xFF101C28 : ui.surface, ui.cardEdge, 28));
         card.setPadding(ui.dp(36), ui.dp(30), ui.dp(36), ui.dp(30));
-        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(ui.dp(1720), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        cardLp.leftMargin = cardLp.rightMargin = ui.dp(48);
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                ui.compact ? Math.max(1, ResponsiveUi.width(activity) - ui.dp(48)) : ui.dp(1720),
+                ui.compact ? Math.max(1, ResponsiveUi.height(activity) - ui.dp(48)) : ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        cardLp.leftMargin = cardLp.rightMargin = ui.dp(ui.compact ? 24 : 48);
         addView(card, cardLp);
 
         // head: what charge this is, and the actions
@@ -142,7 +167,26 @@ final class ChargeEntryDialog extends FrameLayout {
         save.setMinWidth(ui.dp(200));
         save.setOnClickListener(v -> save());
         head.addView(save, gap(ChargingUi.wrap(), 16));
+        if (ui.compact) {
+            LinearLayout actions = ui.row();
+            while (head.getChildCount() > 1) {
+                View action = head.getChildAt(1);
+                head.removeViewAt(1);
+                if (action instanceof Button) { ((Button) action).setMinWidth(0); ((Button) action).setMinimumWidth(0); }
+                actions.addView(action, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            head.setOrientation(LinearLayout.VERTICAL);
+            titles.setLayoutParams(ChargingUi.fillWidth());
+            head.addView(actions, top(ChargingUi.fillWidth(), 12));
+        }
         card.addView(head, ChargingUi.fillWidth());
+        LinearLayout content = card;
+        if (ui.compact) {
+            android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
+            content = ui.column();
+            scroll.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            card.addView(scroll, ChargingUi.fillHeight());
+        }
 
         // which charger: the default for its kind, or one from Settings
         chargerChips = ui.row();
@@ -158,7 +202,7 @@ final class ChargeEntryDialog extends FrameLayout {
             chargers.addView(scroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             LinearLayout.LayoutParams lp = ChargingUi.fillWidth();
             lp.topMargin = ui.dp(22);
-            card.addView(chargers, lp);
+            content.addView(chargers, lp);
         }
 
         // the two fields with their sliders | the number pad
@@ -166,11 +210,15 @@ final class ChargeEntryDialog extends FrameLayout {
         body.setGravity(Gravity.TOP);
         LinearLayout.LayoutParams bodyLp = ChargingUi.fillWidth();
         bodyLp.topMargin = ui.dp(22);
-        card.addView(body, bodyLp);
+        content.addView(body, bodyLp);
         LinearLayout fields = ui.column();
         body.addView(fields, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         body.addView(ui.space(36, 1));
         body.addView(pad(), new LinearLayout.LayoutParams(ui.dp(560), ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (ui.compact) {
+            body.removeViewAt(1);
+            ResponsiveUi.stack(body, ui.dp(24));
+        }
 
         fields.addView(field(KWH, "kWh the charger showed", carKwh == null ? "" : I18n.f("car recorded %s", UiFormat.fixed(carKwh, 1, " kWh"))));
         kwhBar = slider((int) Math.round(kwhMax / KWH_STEP));

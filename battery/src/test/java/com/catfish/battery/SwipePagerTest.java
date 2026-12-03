@@ -64,6 +64,21 @@ public class SwipePagerTest {
         assertTrue(lowest < -400 && lowest > -440);
     }
 
+    @Test public void restoreKeepsPageWithoutReplayingAnOldGesture() {
+        SwipePager p = new SwipePager(3, 400);
+        p.down(100, 0);
+        p.move(-60, 50);
+        p.restore(2);
+        assertEquals(2, p.page());
+        assertEquals(-800, p.offset(), 0);
+        assertFalse(p.dragging());
+        assertFalse(p.moving());
+        p.restore(99);
+        assertEquals(2, p.page());
+        p.restore(-1);
+        assertEquals(0, p.page());
+    }
+
     @Test public void animationsOffSnaps() {
         SwipePager p = new SwipePager(3, 400, false);
         p.go(2, 0);

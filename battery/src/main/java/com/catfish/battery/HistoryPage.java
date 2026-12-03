@@ -152,8 +152,11 @@ final class HistoryPage extends FrameLayout {
         List<HistoryModel.Kpi> k = model.kpis();
         // the month tile is a little wider; the charging-loss tile only exists once charger kWh were typed
         for (int i = 0; i < k.size(); i++) {
-            if (i > 0) kpis.addView(ui.space(24, 1));
-            kpis.addView(kpi(k.get(i)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, i == 0 ? 1.3f : 1f));
+            if (ui.compact) CompactPageLayout.addTile(ui, kpis, kpi(k.get(i)), i);
+            else {
+                if (i > 0) kpis.addView(ui.space(24, 1));
+                kpis.addView(kpi(k.get(i)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, i == 0 ? 1.3f : 1f));
+            }
         }
 
         list.removeAllViews();
@@ -164,12 +167,14 @@ final class HistoryPage extends FrameLayout {
             if (!first) list.addView(ui.divider(false));
             first = false;
             LinearLayout mh = ui.row();
+            if (ui.compact) mh.setOrientation(LinearLayout.VERTICAL);
             mh.setGravity(Gravity.BOTTOM);
             mh.setPadding(ui.dp(22), ui.dp(22), ui.dp(22), ui.dp(12));
             TextView b = ui.text(28, ui.text, 700), s = ui.text(22, ui.muted2, 500);
             ChargingUi.set(b, m.label);
             ChargingUi.set(s, m.summary);
-            mh.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            mh.addView(b, ui.compact ? ChargingUi.fillWidth()
+                    : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             mh.addView(s);
             list.addView(mh, ChargingUi.fillWidth());
             for (HistoryModel.Row r : m.rows) {
@@ -210,6 +215,7 @@ final class HistoryPage extends FrameLayout {
             box.addView(bar, lp);
         }
         TextView sub = ui.oneLine(ui.text(22, ui.muted2, 400));
+        if (ui.compact) sub.setSingleLine(false);
         sub.setPadding(0, ui.dp(8), 0, 0);
         ChargingUi.set(sub, k.sub);
         box.addView(sub);
@@ -287,6 +293,24 @@ final class HistoryPage extends FrameLayout {
         else ChargingUi.set(typed, I18n.t("Typed") + (r.meter.isEmpty() ? "" : " · " + r.meter) + (r.loss.isEmpty() ? "" : " · " + r.loss));
         costCell.addView(typed, ChargingUi.fillWidth());
         row.addView(costCell, cell(1.1f, gap));
+        if (ui.compact) {
+            View tag = row.getChildAt(0);
+            row.removeAllViews();
+            row.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout top = ui.row();
+            top.addView(tag, new LinearLayout.LayoutParams(ui.dp(70), ui.dp(42)));
+            top.addView(when, cell(1.25f, gap));
+            top.addView(costCell, cell(1f, gap));
+            row.addView(top, ChargingUi.fillWidth());
+            LinearLayout details = ui.column();
+            CompactPageLayout.addTile(ui, details, soc, 0);
+            CompactPageLayout.addTile(ui, details, chipCell, 1);
+            CompactPageLayout.addTile(ui, details, kwh, 2);
+            CompactPageLayout.addTile(ui, details, peak, 3);
+            LinearLayout.LayoutParams lp = ChargingUi.fillWidth();
+            lp.topMargin = ui.dp(16);
+            row.addView(details, lp);
+        }
         return row;
     }
 

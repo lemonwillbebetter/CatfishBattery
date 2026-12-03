@@ -55,6 +55,7 @@ final class SettingsPage extends FrameLayout {
 
     private final LinearLayout chargersBox, prefs, totals, region, pricesBox, vehicle, connection, connectionStatusBox;
     private Spinner connectionModeSpinner;
+    private Spinner sectionPicker;
     private boolean connectionBinding, visibleNow;
     private int currentSection;
     private final Runnable connectionTick = this::tickConnection;
@@ -103,14 +104,21 @@ final class SettingsPage extends FrameLayout {
             list.addView(items[i], lp);
         }
         navScroll.addView(list, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        body.addView(navScroll, new LinearLayout.LayoutParams(ui.dp(560), ViewGroup.LayoutParams.MATCH_PARENT));
-        body.addView(ui.space(24, 1));
+        if (ui.compact) {
+            body.setOrientation(LinearLayout.VERTICAL);
+            sectionPicker = spinner(SECTIONS, 0, i -> { if (i != currentSection) show(i); });
+            body.addView(sectionPicker, ChargingUi.fillWidth());
+            body.addView(ui.space(1, 16));
+        } else {
+            body.addView(navScroll, new LinearLayout.LayoutParams(ui.dp(560), ViewGroup.LayoutParams.MATCH_PARENT));
+            body.addView(ui.space(24, 1));
+        }
 
         // right: the open section
         detail = pane();
         LinearLayout sections = ui.column();
         detail.addView(sections, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        body.addView(detail, ChargingUi.weight(1f));
+        body.addView(detail, ui.compact ? ChargingUi.fillHeight() : ChargingUi.weight(1f));
 
         LinearLayout chargers = ui.column();
         View chargersHead = h3("Chargers & prices", TOU_NOTE);
@@ -184,7 +192,9 @@ final class SettingsPage extends FrameLayout {
 
     /** Opens one section on the right and marks its card. */
     private void show(int at) {
+        at = Math.max(0, Math.min(panes.length - 1, at));
         currentSection = at;
+        if (sectionPicker != null && sectionPicker.getSelectedItemPosition() != at) sectionPicker.setSelection(at);
         for (int i = 0; i < panes.length; i++) {
             boolean on = i == at;
             panes[i].setVisibility(on ? VISIBLE : GONE);
@@ -196,6 +206,58 @@ final class SettingsPage extends FrameLayout {
         }
         detail.scrollTo(0, 0);
         updateConnectionPolling();
+    }
+
+    android.os.Bundle saveUiState() {
+        android.os.Bundle out = new android.os.Bundle();
+        out.putInt("section", currentSection);
+        out.putInt("scroll", detail.getScrollY());
+        out.putBoolean("dirty", dirty);
+        if (saved != null) out.putString("saved", saved.toString());
+        if (nextReset != null) out.putLong("nextReset", nextReset);
+        if (form != null) {
+            try {
+                JSONObject draft = form.toJson().put("lossAc", form.lossAc).put("lossDc", form.lossDc).put("budget", form.budget);
+                org.json.JSONArray chargers = draft.getJSONArray("chargers");
+                for (int i = 0; i < form.chargers.size(); i++) {
+                    SettingsForm.Charger c = form.chargers.get(i);
+                    chargers.getJSONObject(i).put("name", c.name).put("price", c.price).put("offPeak", c.offPeak).put("peak", c.peak);
+                }
+                out.putString("draft", draft.toString());
+            } catch (JSONException e) { Log.w(TAG, "Settings draft could not be retained", e); }
+        }
+        return out;
+    }
+
+    void restoreUiState(android.os.Bundle state) {
+        if (state == null) return;
+        show(state.getInt("section", 0));
+        String draft = state.getString("draft");
+        if (draft != null) {
+            try {
+                JSONObject raw = new JSONObject(draft);
+                form = SettingsForm.from(raw);
+                form.lossAc = raw.optString("lossAc");
+                form.lossDc = raw.optString("lossDc");
+                form.budget = raw.optString("budget");
+                org.json.JSONArray chargers = raw.optJSONArray("chargers");
+                for (int i = 0; chargers != null && i < form.chargers.size(); i++) {
+                    JSONObject x = chargers.getJSONObject(i);
+                    SettingsForm.Charger c = form.chargers.get(i);
+                    c.name = x.optString("name"); c.price = x.optString("price");
+                    c.offPeak = x.optString("offPeak"); c.peak = x.optString("peak");
+                }
+                saved = state.getString("saved") == null ? null : new JSONObject(state.getString("saved"));
+                nextReset = state.containsKey("nextReset") ? state.getLong("nextReset") : null;
+                dirty = state.getBoolean("dirty");
+                build();
+                if (dirty) changed(); else idle();
+            } catch (JSONException e) { Log.w(TAG, "Settings draft could not be restored", e); }
+        }
+        detail.post(() -> detail.scrollTo(0, state.getInt("scroll", 0)));
+        // Draft restoration intentionally keeps dirty=true. Still reload reference prices and live metadata;
+        // load() refreshes those before its dirty guard and will not overwrite the driver's form.
+        if (prices == null) load();
     }
 
     static final String[] VIEWS = { "vehicle", "connection", "region", "prefs", "chargers", "totals", "about" };
@@ -394,6 +456,7 @@ final class SettingsPage extends FrameLayout {
             lp.leftMargin = ui.dp(28);
             row.addView(support(), lp);
         }
+        if (ui.compact) ResponsiveUi.stack(row, ui.dp(20));
         return row;
     }
 
@@ -724,6 +787,7 @@ final class SettingsPage extends FrameLayout {
         LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(ui.dp(76), ui.dp(76));
         delLp.leftMargin = gap;
         row.addView(del, delLp);
+        if (ui.compact) ResponsiveUi.stack(row, ui.dp(12));
         box.addView(row, ChargingUi.fillWidth());
         box.addView(hours, ChargingUi.fillWidth());
         chargersBox.addView(box, ChargingUi.fillWidth());
@@ -765,6 +829,7 @@ final class SettingsPage extends FrameLayout {
         LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(76));
         wl.leftMargin = ui.dp(18);
         hours.addView(weekends, wl);
+        if (ui.compact) ResponsiveUi.stack(hours, ui.dp(8));
         return hours;
     }
 
@@ -880,12 +945,13 @@ final class SettingsPage extends FrameLayout {
 
     private void buildConnection() {
         connection.removeAllViews();
-        connection.addView(h3("Data connection", VehicleProfile.usesE22hCapiSignals()
-                ? "This model reads telemetry via EVCC Open API (CAPI). Keep EVCC Open API mode enabled and authorized."
+        connection.addView(h3("Data connection", VehicleProfile.usesEvccOnlySignals()
+                ? "This vehicle uses EVCC Open API. Built-in channels are not available for this profile."
+
                 : VehicleProfile.supportsCanOdometerOverride()
                 ? "EVCC can fall back to supported built-in signals. Odometer prefers EVCC CAN (0.1 km) and falls back to VHAL."
                 : "Choose built-in vehicle channels or EVCC Open API. In EVCC mode, any property EVCC cannot provide falls back to the built-in channels automatically."));
-        String[] modeLabels = { "EVCC Open API (auto fallback)", "Built-in channels" };
+        String[] modeLabels = { VehicleProfile.usesEvccOnlySignals() ? "EVCC Open API" : "EVCC Open API (auto fallback)", "Built-in channels" };
         connectionBinding = true;
         connectionModeSpinner = spinner(modeLabels, EvccApiChannel.useEvcc() ? 0 : 1, i -> {
             if (connectionBinding) return;
@@ -968,6 +1034,7 @@ final class SettingsPage extends FrameLayout {
             nativeLp.topMargin = ui.dp(16);
             connectionStatusBox.addView(nativeStatusCard(snap), nativeLp);
         }
+
         LinearLayout.LayoutParams propsLp = ChargingUi.fillWidth();
         propsLp.topMargin = ui.dp(16);
         connectionStatusBox.addView(propertyStatusCard(snap), propsLp);
@@ -1007,7 +1074,9 @@ final class SettingsPage extends FrameLayout {
         card.addView(head, ChargingUi.fillWidth());
 
         if (snap.mode == EvccApiChannel.Mode.NATIVE) {
-            addConnNote(card, I18n.t("Currently using built-in channels; EVCC Open API stays disconnected to save resources."), ui.muted);
+            addConnNote(card, I18n.t(VehicleProfile.usesEvccOnlySignals()
+                    ? "Built-in channels are unavailable for this vehicle. Select EVCC Open API to receive data."
+                    : "Currently using built-in channels; EVCC Open API stays disconnected to save resources."), ui.muted);
             return card;
         }
 
@@ -1051,9 +1120,13 @@ final class SettingsPage extends FrameLayout {
             }
         } else if (snap.state == EvccApiChannel.State.UNAUTHORIZED || snap.state == EvccApiChannel.State.SERVICE_DISABLED
                 || snap.state == EvccApiChannel.State.MISSING_PERMISSION) {
-            addConnNote(card, I18n.t("Tap Authorize in EVCC, enable Read-only (or Standard) permission and save, then return here. Falling back to built-in channels meanwhile."), ui.warn);
+            addConnNote(card, I18n.t(VehicleProfile.usesEvccOnlySignals()
+                    ? "Authorize Read-only access in EVCC, then return here to receive data."
+                    : "Tap Authorize in EVCC, enable Read-only (or Standard) permission and save, then return here. Falling back to built-in channels meanwhile."), ui.warn);
         } else if (snap.state == EvccApiChannel.State.NOT_INSTALLED) {
-            addConnNote(card, I18n.t("EVCC is not installed on this device. Automatically using built-in channels."), ui.warn);
+            addConnNote(card, I18n.t(VehicleProfile.usesEvccOnlySignals()
+                    ? "EVCC is required to read this vehicle. Install EVCC and authorize Read-only access."
+                    : "EVCC is not installed on this device. Automatically using built-in channels."), ui.warn);
         } else if (!snap.detail.isEmpty()) {
             addConnNote(card, snap.detail, ui.muted);
         }
@@ -1413,6 +1486,7 @@ final class SettingsPage extends FrameLayout {
                 : new LinearLayout.LayoutParams(ui.dp(CONTROL_W), ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = ui.dp(20);
         row.addView(control, lp);
+        if (ui.compact) ResponsiveUi.stack(row, ui.dp(12));
         if (into.getChildCount() > 1) into.addView(ui.divider(false));
         into.addView(row, ChargingUi.fillWidth());
         return row;

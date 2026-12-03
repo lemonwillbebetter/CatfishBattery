@@ -32,6 +32,7 @@ public final class BatteryActivity extends Activity {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private Button[] tabs;
+    private android.widget.HorizontalScrollView tabScroll;
     private android.widget.TextView vehicleTitle, dataStatus;
     private final StatusFreshness freshness = new StatusFreshness();
     private StatusStyle headerStyle;
@@ -48,10 +49,13 @@ public final class BatteryActivity extends Activity {
     private volatile boolean resumed;
     private EvccAuthorizationCheck authorizationCheck;
     private android.app.Dialog evccPrompt;
+    private Bundle restoredChargeEntry;
     private DisplayScale.Snapshot displaySnapshot;
     private int appliedUiModeNight;
     private boolean layoutChecked;
+    private int contentWidth, contentHeight;
     private boolean recreatePending;
+
     private ScheduledExecutorService poller;
     private ScheduledFuture<?> tick;
     private int ticks;
@@ -91,11 +95,14 @@ public final class BatteryActivity extends Activity {
             requestPermissions(new String[] { CAR_ENERGY }, 1);
         }
         setContentView(R.layout.activity_battery);
+        if (compactLayout()) configureCompactHeader();
         View content = findViewById(android.R.id.content);
         if (content != null) {
             content.addOnLayoutChangeListener((v, left, top, right, bottom, oldL, oldT, oldR, oldB) -> {
                 if (!layoutChecked && right > left && bottom > top) {
                     layoutChecked = true;
+                    contentWidth = right - left;
+                    contentHeight = bottom - top;
                     // OEM decor can consume the insets before they reach this view. Its laid-out content is the
                     // authoritative space between status bar and climate dock. Measure once, before opening the IME.
                     Log.i(TAG, "UI window " + (right - left) + "x" + (bottom - top)
@@ -136,7 +143,7 @@ public final class BatteryActivity extends Activity {
             tabs[i].setOnClickListener(v -> select(name));
         }
         if (!VehicleProfile.showsCellsView()) {
-            tabs[1].setVisibility(View.GONE);
+            tabs[java.util.Arrays.asList(PAGES).indexOf("cells")].setVisibility(View.GONE);
             if ("cells".equals(page)) page = "status";
         }
         // no SOH or BMS energy history on this car: no Health page (the tabs share the bar)
@@ -144,9 +151,15 @@ public final class BatteryActivity extends Activity {
             tabs[java.util.Arrays.asList(PAGES).indexOf("health")].setVisibility(View.GONE);
             if ("health".equals(page)) page = "status";
         }
+        if (state != null) {
+            settings.restoreUiState(state.getBundle("settingsUi"));
+            status.restoreUiState(state.getBundle("statusUi"));
+        }
         show(page);
-        if (getIntent() != null && getIntent().getStringExtra("view") != null) showView(getIntent().getStringExtra("view"));
-        openRequestedEntry(getIntent());
+        if (state == null && getIntent() != null && getIntent().getStringExtra("view") != null) showView(getIntent().getStringExtra("view"));
+        if (state != null) restoredChargeEntry = state.getBundle("chargeEntryUi");
+        if (restoredChargeEntry != null) openChargeEntry(restoredChargeEntry.getLong("start"), restoredChargeEntry.getBoolean("prompted"));
+        else openRequestedEntry(getIntent());
     }
 
     /** "am start ... -e page settings|energy|…" opens that tab (and "-e view cells" the Cells view); unknown names are ignored. */
@@ -164,6 +177,7 @@ public final class BatteryActivity extends Activity {
 
     /** The charge the charge-end prompt is waiting on, if any, while this window is in front. */
     void checkChargePrompt() {
+        if (restoredChargeEntry != null) return;
         long start = ChargePrompt.pending(this);
         if (start > 0 && resumed && !ChargeEntryDialog.showing(this)) openChargeEntry(start, true);
     }
@@ -193,16 +207,22 @@ public final class BatteryActivity extends Activity {
             }
             final HistoryModel model = m;
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed() || model == null) return;
+                if (isFinishing() || isDestroyed()) return;
+                if (model == null) { restoredChargeEntry = null; return; }
                 HistoryModel.Row live = model.liveRow();
                 JSONObject s = model.session(start);
                 if (s == null || live != null && live.start == start) {
+                    restoredChargeEntry = null;
                     if (prompted) ChargePrompt.clear(this);
                     else if (s != null) android.widget.Toast.makeText(this, I18n.t("Fill it in once the charge has ended"),
                             android.widget.Toast.LENGTH_SHORT).show();
                     return;
                 }
-                ChargeEntryDialog.show(this, s, model.picker(start), model.cost(), prompted, this::chargeEntryChanged);
+                ChargeEntryDialog form = ChargeEntryDialog.show(this, s, model.picker(start), model.cost(), prompted, this::chargeEntryChanged);
+                if (restoredChargeEntry != null && restoredChargeEntry.getLong("start") == start) {
+                    form.restoreUiState(restoredChargeEntry);
+                    restoredChargeEntry = null;
+                }
             });
         });
     }
@@ -276,6 +296,9 @@ public final class BatteryActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString("page", page);
+        out.putBundle("settingsUi", settings.saveUiState());
+        out.putBundle("statusUi", status.saveUiState());
+        out.putBundle("chargeEntryUi", restoredChargeEntry != null ? restoredChargeEntry : ChargeEntryDialog.saveUiState(this));
         out.putLong("authOpenedAt", authorizationCheck.openedAt);
         out.putLong("authSuccesses", authorizationCheck.successesAtOpen);
         out.putInt("authPhase", authorizationCheck.phase);
@@ -313,8 +336,8 @@ public final class BatteryActivity extends Activity {
 
     private void select(String name) {
         if (name.equals(page)) return;
-        if ("cells".equals(name) && !VehicleProfile.showsCellsView()) return;
         if ("health".equals(name) && !VehicleProfile.showsHealthPage()) return;
+        if ("cells".equals(name) && !VehicleProfile.showsCellsView()) return;
         if (resumed) setPageVisible(page, false);
         page = name;
         show(name);
@@ -332,8 +355,55 @@ public final class BatteryActivity extends Activity {
             boolean on = PAGES[i].equals(name);
             if (on) pages[i < 2 ? 0 : i - 1].setVisibility(View.VISIBLE);
             tabs[i].setSelected(on);
+            if (on && tabScroll != null) {
+                Button selectedTab = tabs[i];
+                tabScroll.post(() -> tabScroll.smoothScrollTo(
+                        Math.max(0, selectedTab.getLeft() - (tabScroll.getWidth() - selectedTab.getWidth()) / 2), 0));
+            }
         }
         if (isPackPage(name)) status.showView("cells".equals(name) ? "cells" : "schematic");
+    }
+
+    boolean compactLayout() {
+        return displaySnapshot != null && WindowLayoutProfile.compact(displaySnapshot.usableW, displaySnapshot.usableH);
+    }
+
+    int usableWidth() { return contentWidth > 0 ? contentWidth : displaySnapshot.usableW; }
+    int usableHeight() { return contentHeight > 0 ? contentHeight : displaySnapshot.usableH; }
+
+    private void configureCompactHeader() {
+        android.widget.LinearLayout rail = findViewById(R.id.battery_tabs);
+        android.widget.LinearLayout header = (android.widget.LinearLayout) rail.getParent();
+        android.widget.LinearLayout brand = (android.widget.LinearLayout) header.getChildAt(0);
+        ChargingUi ui = new ChargingUi(this);
+        header.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.widget.LinearLayout.LayoutParams headerLp = (android.widget.LinearLayout.LayoutParams) header.getLayoutParams();
+        headerLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+        headerLp.bottomMargin = ui.dp(14);
+        header.setLayoutParams(headerLp);
+        brand.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        brand.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        brand.setLayoutParams(new android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(58)));
+        brand.getChildAt(0).setLayoutParams(new android.widget.LinearLayout.LayoutParams(0, ui.dp(48), 1f));
+        android.widget.TextView vehicle = findViewById(R.id.vehicle_title);
+        vehicle.setMaxWidth(Math.max(ui.dp(160), usableWidth() / 2));
+        vehicle.setLayoutParams(new android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        header.removeView(rail);
+        tabScroll = new android.widget.HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        tabScroll.setFillViewport(true);
+        rail.setLayoutParams(new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(80)));
+        for (int i = 0; i < rail.getChildCount(); i++) {
+            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(ui.dp(160), ui.dp(64));
+            lp.rightMargin = ui.dp(8);
+            rail.getChildAt(i).setLayoutParams(lp);
+            Button tab = (Button) rail.getChildAt(i);
+            tab.setTextSize(26);
+            tab.setMaxLines(1);
+            tab.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        }
+        tabScroll.addView(rail);
+        header.addView(tabScroll, new android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(80)));
     }
 
     private static boolean isPackPage(String name) { return "status".equals(name) || "cells".equals(name); }

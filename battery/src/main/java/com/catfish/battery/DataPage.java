@@ -38,23 +38,27 @@ final class DataPage extends FrameLayout {
         addView(card, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout head = ui.row();
+        if (ui.compact) head.setOrientation(LinearLayout.VERTICAL);
         head.setMinimumHeight(ui.dp(76));
         LinearLayout titles = ui.column();
         titles.addView(ui.title("Data"));
         kicker = ui.kicker();
         ChargingUi.set(kicker, "Every value from the car and how each figure is worked out");
         titles.addView(kicker);
-        head.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(titles, ui.compact ? ChargingUi.fillWidth()
+                : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout actions = ui.compact ? ui.row() : head;
+        if (ui.compact) head.addView(actions, ChargingUi.fillWidth());
         Button history = ui.button("Export all history", 24, false);
         history.setMinWidth(ui.dp(260));
         history.setOnClickListener(v -> exportHistory());
-        head.addView(history);
+        actions.addView(history);
         Button export = ui.button("Export current data", 24, true);
         export.setMinWidth(ui.dp(260));
         export.setOnClickListener(v -> export());
         LinearLayout.LayoutParams exportLp = ChargingUi.wrap();
         exportLp.leftMargin = ui.dp(16);
-        head.addView(export, exportLp);
+        actions.addView(export, exportLp);
         LinearLayout.LayoutParams headLp = ChargingUi.fillWidth();
         headLp.bottomMargin = ui.dp(16);
         card.addView(head, headLp);
@@ -130,6 +134,25 @@ final class DataPage extends FrameLayout {
     }
 
     private LinearLayout line(String[] cells, boolean header) {
+        if (ui.compact) {
+            LinearLayout block = ui.column();
+            LinearLayout values = ui.row();
+            for (int i = 0; i < 2; i++) {
+                TextView t = header ? ui.label(20) : ui.text(24, ui.text, i == 1 ? 700 : 500);
+                t.setText(cells[i]);
+                t.setPadding(0, ui.dp(8), ui.dp(16), ui.dp(8));
+                values.addView(t, new LinearLayout.LayoutParams(0, -2, i == 0 ? 1.1f : 1f));
+            }
+            block.addView(values, ChargingUi.fillWidth());
+            if (!header) for (int i = 2; i < cells.length; i++) {
+                if (cells[i] == null || cells[i].isEmpty()) continue;
+                TextView detail = ui.text(20, ui.muted, 400);
+                detail.setText(I18n.f("%s: %s", I18n.t(i == 2 ? "Source" : "How it is worked out"), cells[i]));
+                detail.setPadding(0, 0, 0, ui.dp(8));
+                block.addView(detail, ChargingUi.fillWidth());
+            }
+            return block;
+        }
         LinearLayout row = ui.row();
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(ui.dp(header ? 44 : 52));

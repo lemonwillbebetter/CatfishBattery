@@ -154,25 +154,39 @@ final class PackSchematicView extends View {
     private final int[] liftColors = new int[VehicleProfile.MAX_CELLS];
     private final boolean[] dangers = new boolean[VehicleProfile.MAX_CELLS];
     private UiPalette palette;
+    private final boolean compact;
+    private PortraitSchematicLayout portraitLayout;
+    private PortraitSchematicLayout.Box voltageHeader, currentHeader, powerHeader;
+    private final Prism illustrativeShell = new Prism(oct(-6,-6,372,192,16),0,42);
+    private final List<String[]> portraitMetrics = new ArrayList<>();
     private Selection selected;
     private float downX, downY;
     private float sideOutset, verticalOutset;
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        sideOutset = fit(w, h).sideOutset();
-        verticalOutset = fit(w, h).verticalOutset();
+        sideOutset = compact ? 0 : fit(w, h).sideOutset();
+        verticalOutset = compact ? 0 : fit(w, h).verticalOutset();
+        if (compact) updatePortraitLayout(w,h);
         for (int i = 0; i < FLOW_KEYS.length; i++) {
-            flowPaths[i] = flowPath(FLOW_KEYS[i], sideOutset, verticalOutset);
+            flowPaths[i] = compact ? portraitLayout.route(i) : flowPath(FLOW_KEYS[i], sideOutset, verticalOutset);
             flows[i] = polyline(flowPaths[i]);
         }
         for (int i = 0; i < sensors.size(); i++) sensors.set(i, new DrawableSensor(sensors.get(i).sensor));
         selected = null;
     }
 
+    private void updatePortraitLayout(int width,int height) {
+        portraitLayout = PortraitSchematicLayout.fit(width,height,VehicleProfile.showsPackSchematic(),data.sensorReadings.length,portraitMetrics.size());
+        voltageHeader = portraitLayout.electrical(0);
+        currentHeader = portraitLayout.electrical(1);
+        powerHeader = portraitLayout.electrical(2);
+    }
+
     PackSchematicView(Context context) {
         super(context);
         palette = UiPalette.of(context);
+        compact = ResponsiveUi.compact(context);
         Matrix gradient = new Matrix();
         gradient.setScale(WIDTH/2f,HEIGHT*.55f);
         gradient.postTranslate(LEFT+WIDTH/2f,HEIGHT*.45f);
@@ -323,11 +337,223 @@ final class PackSchematicView extends View {
 
     void setData(JSONObject batteryData) {
         data = new SchematicData(batteryData);
+        if (compact) {
+            updatePortraitMetrics(batteryData);
+            updatePortraitLayout(getWidth(),getHeight());
+            for (int i=0;i<flows.length;i++) { flowPaths[i]=portraitLayout.route(i); flows[i]=polyline(flowPaths[i]); }
+        }
         buildSolids(visualCells(data.cellCount));
         if (selected != null && selected.cell > data.cells.length) selected = null;
         if (selected != null && selected.sensor != null && selected.sensor.number() > data.sensorReadings.length) selected = null;
         retargetCells();
         invalidate();
+    }
+
+    float[][] portraitContentBounds() {
+        if (portraitLayout == null) return new float[0][];
+        float[][] bounds=portraitLayout.contentBounds(data.sensorReadings.length,portraitMetrics.size());
+        for (float[] rect:bounds) for(int i=0;i<rect.length;i++) rect[i]*=portraitLayout.scale;
+        return bounds;
+    }
+
+    private void updatePortraitMetrics(JSONObject snapshot) {
+        portraitMetrics.clear();
+        if (!data.streamLive || snapshot == null) return;
+        JSONObject signals = snapshot.optJSONObject("signals"), flow = snapshot.optJSONObject("flow");
+        addPortraitMetric("EV range", data.rangeKm + (UiFormat.MISSING.equals(data.rangeKm) ? "" : " km"));
+        addPortraitMetric("Fuel range", UiFormat.fixed(data.fuelRangeKm, 0, " km"));
+        addPortraitMetric("Odometer", UiFormat.fixed(SchematicData.signalValue(signals,"ODOMETER",0,10_000_000),1," km"));
+        addPortraitMetric("Speed", UiFormat.fixed(SchematicData.signalValue(signals,"SPEED",0,400),0," km/h"));
+        double gear = SchematicData.signalValue(signals,"GEAR",1,255);
+        if (Double.isFinite(gear)) addPortraitMetric("Gear", DataSheet.gearName((int) gear));
+        if (flow != null && flow.opt("connectorLabel") instanceof String connector) addPortraitMetric("Charging connector", I18n.t(connector));
+        if (flow != null && flow.opt("chargeStateLabel") instanceof String charge) addPortraitMetric("Charge state", I18n.t(charge));
+        // Preserve a real zero, but do not make absent DC-DC/LV fields look like a zero reading.
+        addPortraitMetric("12 V battery", data.lvVoltage);
+    }
+
+    private void addPortraitMetric(String title, String value) {
+        if (value != null && !value.isEmpty() && !UiFormat.MISSING.equals(value)) portraitMetrics.add(new String[]{I18n.t(title), value});
+    }
+
+    private static void transform(Canvas canvas, PortraitSchematicLayout.Transform t) {
+        canvas.translate(t.x,t.y);
+        canvas.scale(t.scale,t.scale);
+    }
+
+    private void drawPortrait(Canvas canvas) {
+        float scale = portraitLayout == null ? 0 : portraitLayout.scale;
+        if (scale <= 0) return;
+        long now = SystemClock.uptimeMillis();
+        motion.step(now);
+        stepAmbient(now);
+        pager.step(now);
+        boolean verified = VehicleProfile.showsPackSchematic();
+        canvas.save();
+        canvas.scale(scale, scale);
+        round(canvas,0,0,760,getHeight()/scale,14,palette.bgDeep,palette.line);
+        title(canvas,I18n.t("HV pack"),24,31);
+        label(canvas,data.soc,24,97,58,ink(),palette.night ? LIGHT : BOLD,Paint.Align.LEFT);
+        if (data.showSoh && !UiFormat.MISSING.equals(data.soh))
+            label(canvas,"SOH " + data.soh,240,31,14,muted(),NORMAL,Paint.Align.RIGHT);
+        if (VehicleProfile.showsBasicPackElectricalReadings()) {
+            drawElectricalReading(canvas,voltageHeader.left,voltageHeader.top,voltageHeader.right,voltageHeader.bottom,I18n.t("Pack voltage"),data.packVoltage,12,24);
+            drawElectricalReading(canvas,currentHeader.left,currentHeader.top,currentHeader.right,currentHeader.bottom,I18n.t("Pack current"),data.packCurrent,12,24);
+            drawElectricalReading(canvas,powerHeader.left,powerHeader.top,powerHeader.right,powerHeader.bottom,data.packPowerTitle,data.packPower,11.5f,23);
+        } else if (!UiFormat.MISSING.equals(data.packKwText)) {
+            label(canvas,data.packPowerTitle,280,34,15,muted(),NORMAL,Paint.Align.LEFT);
+            label(canvas,data.packPower,280,74,24,data.powerIn ? palette.good : ink(),BOLD,Paint.Align.LEFT);
+            label(canvas,data.packVA,280,101,13,muted(),NORMAL,Paint.Align.LEFT);
+        }
+        canvas.save();
+        canvas.translate(520-SPARK_L,0);
+        drawTrend(canvas,tone(NIGHT_ACCENT,palette.accent));
+        canvas.restore();
+        canvas.save();
+        transform(canvas,portraitLayout.pack);
+        if (verified) {
+            drawPack(canvas,now);
+            for (DrawableSensor sensor : sensors) {
+                if (sensor.sensor.number() > data.sensorReadings.length) continue;
+                if (sensor.sensor.tag()) drawSensor(canvas,sensor);
+                else circle(canvas,sensor.sensor.anchor(),3.5f,sensor.sensor.color(),sensor.sensor.outline(),1);
+            }
+            drawSelection(canvas,now);
+            drawTooltip(canvas);
+        } else {
+            drawIllustrativeShell(canvas);
+        }
+        canvas.restore();
+        label(canvas,I18n.t(verified ? "Illustrative pack layout" : "Battery pack illustration"),380,portraitLayout.captionY,15,muted(),NORMAL,Paint.Align.CENTER);
+        if (verified && data.inlet != SchematicReadings.INLET_NONE)
+            label(canvas,data.inletName+" · "+data.inletValue,742,portraitLayout.captionY,11.5f,
+                    data.inlet==SchematicReadings.INLET_V2L?SchematicReadings.V2L_BLUE:palette.good,NORMAL,Paint.Align.RIGHT);
+        if (!verified) {
+            label(canvas,I18n.t("Internal data not reported"),380,portraitLayout.captionY+21,13,muted(),NORMAL,Paint.Align.CENTER);
+            for (int i=0;i<portraitMetrics.size();i++) {
+                PortraitSchematicLayout.Box box=portraitLayout.metric(i);
+                float x=box.left,y=box.top;
+                round(canvas,x,y,box.right,box.bottom,10,palette.surface,palette.line);
+                label(canvas,portraitMetrics.get(i)[0],x+14,y+18,13,muted(),NORMAL,Paint.Align.LEFT);
+                String value=portraitMetrics.get(i)[1];
+                float size=Math.min(24,322/Math.max(1,measure(value,24,BOLD))*24);
+                label(canvas,value,x+14,y+43,size,ink(),BOLD,Paint.Align.LEFT);
+            }
+            if (portraitMetrics.isEmpty()) label(canvas,I18n.t("Waiting for vehicle data"),380,portraitLayout.cardsTop+32,21,muted(),NORMAL,Paint.Align.CENTER);
+        } else {
+            int active=tone(NIGHT_ACCENT,palette.accent);
+            // The fixed port paths use the same layout/camera as FlowOverlayView and touch hit testing.
+            for (int route=0;route<FLOW_KEYS.length;route++) {
+                if (route==FlowGeometry.CHARGER && data.inlet==SchematicReadings.INLET_NONE) continue;
+                paint.setPathEffect(DASH);
+                stroke(canvas,flows[route],tone(0x804cc9f0,0xff8298af),2);
+                paint.setPathEffect(null);
+            }
+            canvas.save(); transform(canvas,portraitLayout.range); drawSwipeCard(canvas); canvas.restore();
+            drawPortraitLoads(canvas,portraitLayout.loads,active);
+            drawPortraitConverter(canvas,portraitLayout.converter);
+            drawPortraitLowVoltage(canvas,portraitLayout.lowVoltage);
+            if (data.sensorReadings.length>0) {
+                label(canvas,I18n.t("Sensor temperatures"),18,portraitLayout.sensorTop+13,12,muted(),BOLD,Paint.Align.LEFT);
+                for (int i=0;i<data.sensorReadings.length;i++) {
+                    PortraitSchematicLayout.Box box=portraitLayout.sensor(i);
+                    float x=box.left,y=box.top;
+                    round(canvas,x,y,box.right,box.bottom,6,palette.surface,palette.line);
+                    String name="S"+(i+1);
+                    for (DrawableSensor sensor:sensors) if (sensor.sensor.number()==i+1) { name=sensorName(sensor.sensor); break; }
+                    float size=Math.min(10.5f,(box.right-x-10)/Math.max(1,measure(name,10.5f,NORMAL))*10.5f);
+                    label(canvas,name,x+5,y+12,size,muted(),NORMAL,Paint.Align.LEFT);
+                    label(canvas,data.sensorReadings[i],x+5,y+29,16,bandInk(data.sensorBands[i],ink()),BOLD,Paint.Align.LEFT);
+                }
+            }
+        }
+        canvas.restore();
+        if (verified && (motion.moving() || motion.hovering() || pager.moving() || pager.dragging() || shouldAnimateAmbient())) postInvalidateOnAnimation();
+    }
+
+    private void drawElectricalReading(Canvas canvas,float left,float top,float right,float bottom,String title,String value,float labelSize,float valueSize) {
+        float width=right-left;
+        labelSize=Math.min(labelSize,width/Math.max(1,measure(title,labelSize,NORMAL))*labelSize);
+        valueSize=Math.min(valueSize,width/Math.max(1,measure(value,valueSize,BOLD))*valueSize);
+        label(canvas,title,left,top+labelSize,labelSize,muted(),NORMAL,Paint.Align.LEFT);
+        label(canvas,value,left,bottom-5,valueSize,ink(),BOLD,Paint.Align.LEFT);
+    }
+
+    /** Only an external illustration: no internal topology, cell count, temperature or flow direction is implied. */
+    private void drawIllustrativeShell(Canvas canvas) {
+        canvas.save();
+        canvas.translate(floor.x(),floor.y()+12);
+        canvas.rotate(-29);
+        paint.setShader(floorGlow);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(palette.night ? 255 : 100);
+        canvas.drawOval(-232,-24,232,24,paint);
+        paint.setShader(null);
+        canvas.restore();
+        illustrativeShell.draw(canvas,tone(0xff1b2e3e,0xffb4c8d8),tone(0xff31485c,0xffe2edf3),tone(0xff91acc1,0xff7c99ad),1.2f);
+        stroke(canvas,illustrativeShell.top,tone(0xff7b9cb7,0xfff6fbff),1.5f);
+    }
+
+    private void drawPortraitLoads(Canvas c,PortraitSchematicLayout.Box b,int active) {
+        round(c,b.left,b.top,b.right,b.bottom,10,palette.surface,palette.line);
+        String title=data.charging ? data.chargeTitle : I18n.t("Loads");
+        float titleRoom=b.right-b.left-28;
+        if (data.charging && !data.chargeEta.isEmpty()) {
+            float etaSize=11.5f;
+            label(c,data.chargeEta,b.right-14,b.top+21,etaSize,palette.good,NORMAL,Paint.Align.RIGHT);
+            titleRoom-=measure(data.chargeEta,etaSize,NORMAL)+12;
+        }
+        float titleSize=Math.min(15,titleRoom/Math.max(1,measure(title,15,BOLD))*15);
+        label(c,title,b.left+14,b.top+21,titleSize,data.charging?palette.good:ink(),BOLD,Paint.Align.LEFT);
+        if(!data.charging) pill(c,data.loadsTitle,b.right-12,b.top+20,data.hvOn?active:muted(),data.hvOn);
+        if(data.charging) {
+            portraitRow(c,b,0,"SOC",data.socTarget,data.socProgress,palette.good);
+            portraitRow(c,b,1,I18n.t("Added"),data.chargeAdded,-1,0);
+            int row=2;
+            if(data.loadShown[1]) portraitRow(c,b,row++,I18n.t(LOAD_NAMES[1]),data.loadPower[1],animShares[1],active);
+            if(data.loadShown[2]) portraitRow(c,b,row,I18n.t(LOAD_NAMES[2]),data.loadPower[2],animShares[2],active);
+        } else {
+            for(int i=0,row=0;i<LOAD_NAMES.length;i++) if(data.loadShown[i])
+                portraitRow(c,b,row++,I18n.t(LOAD_NAMES[i]),data.loadPower[i],animShares[i],active);
+        }
+    }
+
+    private void portraitRow(Canvas c,PortraitSchematicLayout.Box b,int row,String title,String value,double share,int color) {
+        float y=b.top+44+row*22;
+        label(c,title,b.left+14,y,12.5f,muted(),NORMAL,Paint.Align.LEFT);
+        label(c,value,b.right-14,y,17,ink(),BOLD,Paint.Align.RIGHT);
+        if(Double.isFinite(share) && share>=0) {
+            float left=b.left+14,right=b.right-14;
+            round(c,left,y+4,right,y+5.5f,1,palette.line,0);
+            round(c,left,y+4,left+(right-left)*(float)Math.min(1,share),y+5.5f,1,color,0);
+        }
+    }
+
+    private void drawPortraitConverter(Canvas c,PortraitSchematicLayout.Box b) {
+        round(c,b.left,b.top,b.right,b.bottom,10,palette.surface,palette.line);
+        label(c,"DC-DC",b.left+12,b.top+18,14,ink(),BOLD,Paint.Align.LEFT);
+        label(c,data.dcEfficiency,b.left+76,b.top+18,10,muted(),NORMAL,Paint.Align.LEFT);
+        pill(c,I18n.t(data.dcState),b.right-12,b.top+18,data.dcOn?palette.good:muted(),data.dcOn);
+        String[] heads={I18n.t("HV in"),I18n.t("12 V out")}, values={data.dcInPower,data.dcOutPower}, notes={data.dcInVA,data.dcOutVA};
+        for(int i=0;i<2;i++) {
+            float x=b.left+12+i*174;
+            label(c,heads[i],x,b.top+35,10.5f,muted(),NORMAL,Paint.Align.LEFT);
+            label(c,values[i],x,b.top+55,20,ink(),BOLD,Paint.Align.LEFT);
+            label(c,notes[i],x,b.top+71,10.5f,muted(),NORMAL,Paint.Align.LEFT);
+        }
+    }
+
+    private void drawPortraitLowVoltage(Canvas c,PortraitSchematicLayout.Box b) {
+        round(c,b.left,b.top,b.right,b.bottom,10,palette.surface,palette.line);
+        label(c,I18n.t("12 V battery"),b.left+12,b.top+19,14,ink(),BOLD,Paint.Align.LEFT);
+        if(!UiFormat.MISSING.equals(data.lvState)) pill(c,I18n.t(data.lvState),b.right-12,b.top+18,data.dcOn?palette.good:muted(),data.dcOn);
+        label(c,data.lvVoltage,b.left+12,b.top+53,24,bandInk(data.lvBand,ink()),BOLD,Paint.Align.LEFT);
+        label(c,data.lvVoltNote,b.left+12,b.top+71,10.5f,muted(),NORMAL,Paint.Align.LEFT);
+        if(data.showLvSoc) {
+            label(c,"SOC",b.left+160,b.top+35,10.5f,muted(),NORMAL,Paint.Align.LEFT);
+            label(c,data.lvSoc,b.left+160,b.top+57,21,ink(),BOLD,Paint.Align.LEFT);
+            drawLvBattery(c,b.right-12,b.top+49,data.lvSocShare,data.dcOn);
+        }
     }
 
     void setNight(boolean night) {
@@ -337,8 +563,16 @@ final class PackSchematicView extends View {
         invalidate();
     }
 
+    int cardPage() { return pager.page(); }
+
+    void restoreCardPage(int page) {
+        pager.restore(page);
+        invalidate();
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        if (compact) { drawPortrait(canvas); return; }
         Fit fit = fit(getWidth(),getHeight());
         if (fit.scale() <= 0) return;
         long now = SystemClock.uptimeMillis();
@@ -369,8 +603,17 @@ final class PackSchematicView extends View {
             }
             drawSelection(canvas,now);
             drawTooltip(canvas);
+        } else if (VehicleProfile.showsBasicPackElectricalReadings()) {
+            drawIllustrativeShell(canvas);
+            // Reuse the otherwise empty sensor-legend space; verified landscape packs retain their old layout.
+            float x=HERO_L+16-sideOutset;
+            drawElectricalReading(canvas,x,156,x+218,219,I18n.t("Pack voltage"),data.packVoltage,15,29);
+            drawElectricalReading(canvas,x,238,x+218,301,I18n.t("Pack current"),data.packCurrent,15,29);
+            drawElectricalReading(canvas,x,320,x+218,383,data.packPowerTitle,data.packPower,15,29);
+            label(canvas,I18n.t("Battery pack illustration"),x+109,420,15,muted(),NORMAL,Paint.Align.CENTER);
+            label(canvas,I18n.t("Internal data not reported"),x+109,440,13,muted(),NORMAL,Paint.Align.CENTER);
         } else {
-            // A generic battery outline, with no claim about module boundaries, terminals or sensor positions.
+            // Retain the original unsupported-profile placeholder outside the audited basic electrical route.
             round(canvas,210,169,690,270,17,palette.surface,muted());
             label(canvas,I18n.t("Internal pack layout unverified"),450,226,20,ink(),NORMAL,Paint.Align.CENTER);
         }
@@ -784,6 +1027,17 @@ final class PackSchematicView extends View {
             circle(canvas,new Point(xy[xy.length-2],xy[xy.length-1]),4,port,0,0);
         }
 
+        drawHero(canvas, active, flowColor);
+        drawLoads(canvas, active, v2l, inletColor);
+        if (inletOn) drawInlet(canvas,inletColor,data.inlet == SchematicReadings.INLET_DC);
+        drawConverter(canvas);
+        canvas.save();
+        canvas.translate(0, verticalOutset);
+        drawLowVoltage(canvas);
+        canvas.restore();
+    }
+
+    private void drawHero(Canvas canvas, int active, int flowColor) {
         // HV pack: SOC, SOH, power line, SOC graph. No card box: its border ran 8 units inside the panel's own and
         // never lined up with it (owner, 2026-12-01); the figures sit straight on the panel.
         canvas.save();
@@ -810,11 +1064,15 @@ final class PackSchematicView extends View {
             if (data.sohReading) spinner(canvas,sep+24,HERO_T+70,11);
             else label(canvas,data.soh,sep+12,HERO_T+82,22,ink(),BOLD,Paint.Align.LEFT);
         }
-        label(canvas,data.powerLine,hx,HERO_B-13,15,data.powerIn ? palette.good : tone(NIGHT_ACCENT,ink()),BOLD,Paint.Align.LEFT);
+        if (!VehicleProfile.showsBasicPackElectricalReadings())
+            label(canvas,data.powerLine,hx,HERO_B-13,15,data.powerIn ? palette.good : tone(NIGHT_ACCENT,ink()),BOLD,Paint.Align.LEFT);
         round(canvas,SPARK_L-12,HERO_T+14,SPARK_L-11,HERO_B-14,0,tone(0x214cc9f0,palette.line),0);
         drawTrend(canvas,flowColor);
         canvas.restore();
 
+    }
+
+    private void drawLoads(Canvas canvas, int active, boolean v2l, int inletColor) {
         // Loads, or the charge in progress
         canvas.save();
         canvas.translate(sideOutset, 0);
@@ -839,8 +1097,10 @@ final class PackSchematicView extends View {
             }
         }
         canvas.restore();
-        if (inletOn) drawInlet(canvas,inletColor,data.inlet == SchematicReadings.INLET_DC);
 
+    }
+
+    private void drawConverter(Canvas canvas) {
         // DC-DC and the 12 V battery
         canvas.save();
         canvas.translate(0, verticalOutset);
@@ -853,6 +1113,10 @@ final class PackSchematicView extends View {
         figure(canvas,colA,I18n.t("HV in"),data.dcInPower,data.dcInVA,ink());
         label(canvas,"\u2192",mid,LOW_T+73,16,muted(),NORMAL,Paint.Align.CENTER);
         figure(canvas,colB,I18n.t("12 V out"),data.dcOutPower,data.dcOutVA,ink());
+        canvas.restore();
+    }
+
+    private void drawLowVoltage(Canvas canvas) {
         canvas.save();
         canvas.translate(sideOutset, 0);
         node(canvas,LV_L,LOW_T,RIGHT,LOW_B);
@@ -865,7 +1129,6 @@ final class PackSchematicView extends View {
             figure(canvas,LV_L+146,"SOC",data.lvSoc,I18n.t("battery sensor"),ink());
             drawLvBattery(canvas,LV_GLYPH_RIGHT,LV_GLYPH_CY,data.lvSocShare,lvCharging);
         }
-        canvas.restore();
         canvas.restore();
     }
 
@@ -930,7 +1193,7 @@ final class PackSchematicView extends View {
             c.translate(dx,0);
             node(c,SWIPE_L,SWIPE_T,SWIPE_R,SWIPE_B);
             boolean hybridPage3 = i == 2 && data.highCell == 0 && data.hotSensor == 0 && data.coolSensor == 0 && data.hasHybridEnv;
-            title(c,I18n.t(hybridPage3 ? "Trip & env" : PAGES[i]),SWIPE_L+16,SWIPE_T+27);
+            title(c,i == 1 ? data.packPowerTitle : I18n.t(hybridPage3 ? "Trip & env" : PAGES[i]),SWIPE_L+16,SWIPE_T+27);
             if (i == 0) drawRangePage(c);
             else if (i == 1) drawPowerPage(c);
             else drawExtremesPage(c);
@@ -1315,21 +1578,41 @@ final class PackSchematicView extends View {
         return null;
     }
 
+    private float cardX(float x) {
+        return compact ? portraitLayout.range.sourceX(x / portraitLayout.scale)
+                : fit(getWidth(),getHeight()).designX(x) - sideOutset;
+    }
+
+    private float cardY(float y) {
+        return compact ? portraitLayout.range.sourceY(y / portraitLayout.scale)
+                : fit(getWidth(),getHeight()).designY(y) + verticalOutset;
+    }
+
+    private float packX(float x) {
+        return compact ? portraitLayout.pack.sourceX(x / portraitLayout.scale)
+                : fit(getWidth(),getHeight()).designX(x);
+    }
+
+    private float packY(float y) {
+        return compact ? portraitLayout.pack.sourceY(y / portraitLayout.scale)
+                : fit(getWidth(),getHeight()).designY(y);
+    }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN -> {
                 downX = event.getX();
                 downY = event.getY();
                 Fit fit = fit(getWidth(),getHeight());
-                float x = fit.designX(downX) - sideOutset, y = fit.designY(downY) + verticalOutset;
-                swiping = fit.scale() > 0 && x >= SWIPE_L && x <= SWIPE_R && y >= SWIPE_T && y <= SWIPE_B;
+                float x = cardX(downX), y = cardY(downY);
+                swiping = (!compact || VehicleProfile.showsPackSchematic()) && fit.scale() > 0 && x >= SWIPE_L && x <= SWIPE_R && y >= SWIPE_T && y <= SWIPE_B;
                 if (swiping) pager.down(x,event.getEventTime());
                 return true;
             }
             case MotionEvent.ACTION_MOVE -> {
                 if (!swiping) return true;
                 Fit fit = fit(getWidth(),getHeight());
-                pager.move(fit.designX(event.getX()) - sideOutset,event.getEventTime());
+                pager.move(cardX(event.getX()),event.getEventTime());
                 int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
                 if (Math.abs(event.getX()-downX) > slop && getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 postInvalidateOnAnimation();
@@ -1338,7 +1621,7 @@ final class PackSchematicView extends View {
             case MotionEvent.ACTION_CANCEL -> {
                 if (swiping) {
                     swiping = false;
-                    pager.up(fit(getWidth(),getHeight()).designX(downX) - sideOutset,event.getEventTime()); // springs back
+                    pager.up(cardX(downX),event.getEventTime()); // springs back
                     postInvalidateOnAnimation();
                 }
                 return true;
@@ -1348,30 +1631,30 @@ final class PackSchematicView extends View {
                 if (swiping) {
                     swiping = false;
                     int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
-                    float ux = fit.designX(event.getX()) - sideOutset, uy = fit.designY(event.getY()) + verticalOutset;
+                    float ux = cardX(event.getX()), uy = cardY(event.getY());
                     if (pager.page() == 0 && Math.hypot(event.getX()-downX,event.getY()-downY) <= slop) {
                         for (int i = 0; i < rangeSegments.length; i++) {
                             RectF seg = rangeSegments[i];
                             if (!seg.isEmpty() && ux >= seg.left - 4 && ux <= seg.right + 4 && uy >= seg.top - 8 && uy <= seg.bottom + 8) {
-                                pager.up(fit.designX(downX) - sideOutset,event.getEventTime()); // springs back, no page turn
+                                pager.up(cardX(downX),event.getEventTime()); // springs back, no page turn
                                 pickRangeView(i);
                                 return true;
                             }
                         }
                     }
-                    pager.up(fit.designX(event.getX()) - sideOutset,event.getEventTime());
+                    pager.up(cardX(event.getX()),event.getEventTime());
                     postInvalidateOnAnimation();
                     return true;
                 }
-                float tapX = fit.designX(event.getX()), tapY = fit.designY(event.getY());
-                if (fit.scale() > 0 && Math.abs(tapY+verticalOutset-DOTS_Y) <= 10 && Math.abs(tapX-sideOutset-(SWIPE_L+SWIPE_R)/2) <= 30) {
-                    pager.go(Math.round((tapX-sideOutset-(SWIPE_L+SWIPE_R)/2)/14) + (PAGES.length-1)/2,event.getEventTime());
+                float tapX = cardX(event.getX()), tapY = cardY(event.getY());
+                if ((!compact || VehicleProfile.showsPackSchematic()) && fit.scale() > 0 && Math.abs(tapY-DOTS_Y) <= 10 && Math.abs(tapX-(SWIPE_L+SWIPE_R)/2) <= 30) {
+                    pager.go(Math.round((tapX-(SWIPE_L+SWIPE_R)/2)/14) + (PAGES.length-1)/2,event.getEventTime());
                     postInvalidateOnAnimation();
                     return true;
                 }
                 int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
                 if (fit.scale() > 0 && Math.hypot(event.getX()-downX,event.getY()-downY) <= slop) {
-                    selected = target(fit.designX(event.getX()),fit.designY(event.getY()));
+                    selected = target(packX(event.getX()),packY(event.getY()));
                     performClick();
                     if (selected != null) announceForAccessibility(selected.text(data));
                     invalidate();
@@ -1399,11 +1682,15 @@ final class PackSchematicView extends View {
         if (selected == null) return;
         RectF r = selected.bounds;
         String tip = selected.text(data);
-        float width = measure(tip,13,NORMAL)+20;
-        float x = Math.max(LEFT-sideOutset+4,Math.min(r.centerX()-width/2,LEFT+WIDTH+sideOutset-width-4));
+        float textSize=compact ? 13/portraitLayout.pack.scale : 13;
+        float width = measure(tip,textSize,NORMAL)+20;
+        float left=compact ? portraitLayout.pack.sourceX(8) : LEFT-sideOutset+4;
+        float right=compact ? portraitLayout.pack.sourceX(752) : LEFT+WIDTH+sideOutset-4;
+        float x = Math.max(left,Math.min(r.centerX()-width/2,right-width));
         float y = r.top >= 38 ? r.top-36 : r.bottom+10;
-        round(canvas,x,y,x+width,y+26,8,palette.surface2,palette.line);
-        label(canvas,tip,x+10,y+18,13,palette.text,NORMAL,Paint.Align.LEFT);
+        float height=compact ? textSize+13 : 26;
+        round(canvas,x,y,x+width,y+height,8,palette.surface2,palette.line);
+        label(canvas,tip,x+10,y+height-8,textSize,palette.text,NORMAL,Paint.Align.LEFT);
     }
 
     private int cellColor(SchematicReadings.Band band) {

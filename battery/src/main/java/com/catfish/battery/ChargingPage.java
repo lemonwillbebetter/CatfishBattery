@@ -50,17 +50,19 @@ final class ChargingPage extends FrameLayout {
         range = ChargingModel.range(prefs.getString("historyRange", null));
 
         LinearLayout card = ui.card();
-        addView(card, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        CompactPageLayout.attachScrollable(this, card, ui.compact);
 
         // head: title + range kicker, range buttons on the right
         LinearLayout head = ui.row();
+        if (ui.compact) head.setOrientation(LinearLayout.VERTICAL);
         head.setMinimumHeight(ui.dp(76));
         LinearLayout titles = ui.column();
         titles.addView(ui.title(I18n.zh() ? "充电" : "Charging")); // "Charging" alone is the state 充电中
         kicker = ui.kicker();
         titles.addView(kicker);
-        head.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        head.addView(rangeRail());
+        head.addView(titles, ui.compact ? ChargingUi.fillWidth()
+                : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(ui.compact ? CompactPageLayout.horizontal(rangeRail()) : rangeRail());
         LinearLayout.LayoutParams headLp = ChargingUi.fillWidth();
         headLp.bottomMargin = ui.dp(20);
         card.addView(head, headLp);
@@ -72,7 +74,7 @@ final class ChargingPage extends FrameLayout {
         for (int i = 0; i < labels.length; i++) {
             // no cell voltages on this car: the cell spread tile is left out (its slot stays for the model's order)
             boolean shown = i < 5 || VehicleProfile.showsCellsView();
-            if (i > 0 && shown) stats.addView(ui.divider(true));
+            if (i > 0 && shown && !ui.compact) stats.addView(ui.divider(true));
             LinearLayout tile = ui.column();
             tile.setPadding(ui.dp(24), ui.dp(18), ui.dp(24), ui.dp(18));
             TextView small = ui.label(22), strong = ui.big(38, 46), em = ui.oneLine(ui.text(19, ui.muted2, 400));
@@ -83,7 +85,13 @@ final class ChargingPage extends FrameLayout {
             tile.addView(strong);
             tile.addView(em);
             tiles.add(new TextView[] { small, strong, em });
-            if (shown) stats.addView(tile, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (shown) {
+                if (ui.compact) {
+                    small.setSingleLine(false);
+                    em.setSingleLine(false);
+                    CompactPageLayout.addTile(ui, stats, tile, i);
+                } else stats.addView(tile, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
         }
         LinearLayout.LayoutParams statsLp = ChargingUi.fillWidth();
         statsLp.bottomMargin = ui.dp(20);
@@ -102,23 +110,25 @@ final class ChargingPage extends FrameLayout {
 
         // chart with legend | live panel and recent charges
         LinearLayout main = ui.row();
+        if (ui.compact) main.setOrientation(LinearLayout.VERTICAL);
         main.setGravity(Gravity.NO_GRAVITY);
-        card.addView(main, ChargingUi.fillHeight());
+        card.addView(main, ui.compact ? ChargingUi.fillWidth() : ChargingUi.fillHeight());
 
         LinearLayout chartBox = ui.column();
         ui.panel(chartBox);
         chartBox.setPadding(ui.dp(20), ui.dp(20), ui.dp(20), ui.dp(20));
         chart = new HistoryChartView(context);
         chart.setNight(ui.night);
-        chartBox.addView(chart, ChargingUi.fillHeight());
+        chartBox.addView(chart, ui.compact ? new LinearLayout.LayoutParams(-1, ui.dp(360)) : ChargingUi.fillHeight());
         chartBox.addView(legend());
-        main.addView(chartBox, ChargingUi.weight(1));
-        main.addView(ui.space(24, 1));
+        main.addView(chartBox, ui.compact ? ChargingUi.fillWidth() : ChargingUi.weight(1));
+        main.addView(ui.compact ? ui.space(1, 24) : ui.space(24, 1));
 
         LinearLayout side = ui.column();
         ui.panel(side);
         side.setPadding(ui.dp(24), ui.dp(24), ui.dp(24), ui.dp(24));
-        main.addView(side, new LinearLayout.LayoutParams(ui.dp(580), ViewGroup.LayoutParams.MATCH_PARENT));
+        main.addView(side, ui.compact ? ChargingUi.fillWidth()
+                : new LinearLayout.LayoutParams(ui.dp(580), ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout sideHead = ui.row();
         sideTitle = ui.oneLine(ui.text(26, ui.text, 700));
         sideHead.addView(sideTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -165,8 +175,11 @@ final class ChargingPage extends FrameLayout {
         ScrollView scroll = new ScrollView(context);
         scroll.setVerticalScrollBarEnabled(false);
         sessions = ui.column();
-        scroll.addView(sessions, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        side.addView(scroll, ChargingUi.fillHeight());
+        if (ui.compact) side.addView(sessions, ChargingUi.fillWidth());
+        else {
+            scroll.addView(sessions, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            side.addView(scroll, ChargingUi.fillHeight());
+        }
 
         markRange();
         ChargingUi.set(kicker, ChargingModel.rangeLabel(range));

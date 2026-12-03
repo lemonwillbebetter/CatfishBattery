@@ -18,6 +18,32 @@ final class I18nStrings {
     }
 
     static {
+        put(
+            "Battery pack illustration", "电池包示意",
+            "Internal data not reported", "内部数据未提供",
+            "Illustrative pack layout", "电池包布局示意",
+            "EV range", "纯电续航",
+            "Waiting for vehicle data", "等待车辆数据",
+            "Slow charging", "慢速充电",
+            "Quick charging", "快速充电",
+            "Super charging", "超级充电",
+            "Boost charging", "增强充电",
+            "Wireless charging", "无线充电",
+            "Charging finished", "充电结束",
+            "Charging fault", "充电故障",
+            "Battery heating", "电池加热",
+            "Scheduled charging", "预约充电");
+        put("%s: %s", "%s：%s", "%s · %s", "%s · %s");
+        put("This vehicle uses EVCC Open API. Built-in channels are not available for this profile.", "此车型通过 EVCC 开放 API 读取数据，暂不支持自有通道。",
+            "Built-in channels are unavailable for this vehicle. Select EVCC Open API to receive data.", "此车型暂不支持自有通道，请选择 EVCC 开放 API 获取数据。",
+            "Authorize Read-only access in EVCC, then return here to receive data.", "请在 EVCC 中授予只读权限，返回后即可获取数据。",
+            "EVCC is required to read this vehicle. Install EVCC and authorize Read-only access.", "此车型需要通过 EVCC 读取数据，请安装 EVCC 并授予只读权限。");
+        put("Sensor temperatures not reported", "未提供温度传感器数据",
+            "Charging connector", "充电接口",
+            "AC connected", "交流充电枪已连接",
+            "DC connected", "直流充电枪已连接",
+            "Discharge connector", "放电接口",
+            "Connected · waiting", "已连接 · 等待中");
         // ---- Status: schematic, cards, legend ----
         put("Motor", "电机",
             "Cabin climate", "座舱空调",
@@ -33,6 +59,9 @@ final class I18nStrings {
             "Other", "其他",
             "Range", "续航",
             "Pack power", "电池功率",
+            "Electrical power (absolute)", "电功率（绝对值）",
+            "Charging work voltage", "充电工作电压",
+            "Charging work current", "充电工作电流",
             "Extremes", "极值",
             "Battery pack schematic and energy flow", "电池包示意图与能量流",
             "HV pack", "高压电池包",

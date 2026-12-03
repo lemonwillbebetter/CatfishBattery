@@ -465,6 +465,7 @@ public final class BatteryLogger {
         if (flowJson == null) return null;
         try {
             org.json.JSONObject flow = new org.json.JSONObject(flowJson);
+            if (flow.has("reportedChargingKind")) return flow.isNull("reportedChargingKind") ? null : flow.getString("reportedChargingKind");
             return flow.isNull("dx11ChargingKind") ? null : flow.getString("dx11ChargingKind");
         } catch (org.json.JSONException missing) { return null; }
     }

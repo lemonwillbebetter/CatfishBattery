@@ -116,6 +116,7 @@ final class CarSignals {
 
     /** The first source with a value, or NONE. In EVCC Open API mode, tries EVCC first and falls back per property. */
     static Value get(Q q) {
+        if (VehicleProfile.usesBoschSignals()) return bosch(q);
         if (VehicleProfile.usesLynk08Signals()) return lynk08(q);
         if (VehicleProfile.usesE22hCapiSignals()) return e22h(q);
         if (!VehicleProfile.usesE245Protocols()) return Value.NONE;
@@ -133,6 +134,23 @@ final class CarSignals {
             if (Double.isFinite(v)) return new Value(v, s.name);
         }
         return nativeCan;
+    }
+
+    private static Value bosch(Q q) {
+        int key;
+        switch (q) {
+            case SOC_DISPLAY: key = TYPE_EV_BATTERY_PERCENTAGE; break;
+            case SOC_BMS: key = VehicleBatteryReader.SOC_APVP; break;
+            case GEAR: key = CURRENT_GEAR; break;
+            case SPEED: key = PERF_VEHICLE_SPEED; break;
+            case ODOMETER: key = PERF_ODOMETER; break;
+            default: return Value.NONE;
+        }
+        EvccApiChannel.Reading value = EvccApiChannel.reading(key, -1e9, 1e9);
+        if (value == null) return Value.NONE;
+        double number = q == Q.SPEED ? Math.abs(kmh(value.value)) : value.value;
+        if (q == Q.GEAR && !plausibleGear(number, value(Q.SPEED))) return Value.NONE;
+        return new Value(number, value.displaySource());
     }
 
     private static Value nativeCan(Q q) {

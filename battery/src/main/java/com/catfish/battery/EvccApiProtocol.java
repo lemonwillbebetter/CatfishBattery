@@ -576,13 +576,18 @@ final class EvccApiProtocol {
 
         /** Ordinary directory only: scoped descriptors, no live scan or bulk values. */
         DirectoryPage canDirectory(String query, String pageToken, String snapshotToken) throws RemoteException {
+            return directory(Source.CAN, query, pageToken, snapshotToken);
+        }
+
+        /** Source-scoped catalog lookup shared with read-only integration diagnostics. */
+        DirectoryPage directory(String source, String query, String pageToken, String snapshotToken) throws RemoteException {
             Parcel data = Parcel.obtain(), reply = Parcel.obtain();
             try {
                 data.writeInterfaceToken(DESC_SESSION);
                 data.writeInt(1);
                 data.writeString(java.util.UUID.randomUUID().toString());
                 data.writeString(pageToken);
-                data.writeString(Source.CAN);
+                data.writeString(source);
                 data.writeString(query);
                 data.writeInt(40);
                 data.writeInt(0);

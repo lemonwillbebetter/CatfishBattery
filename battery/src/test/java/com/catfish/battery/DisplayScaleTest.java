@@ -128,4 +128,21 @@ public class DisplayScaleTest {
         assertFalse(DisplayScale.refineFromContent(after, 1920, 896));
         assertFalse(DisplayScale.refineFromContent(after, 0, 896));
     }
+    @Test public void portraitContentCorrectionKeepsSystemDensityAndStopsRecreating() {
+        DisplayScale.Snapshot first = DisplayScale.resolveMeasured(1440, 1920, 0, 0, 0, 0, 1440, 1784, 160);
+        assertEquals(160, first.targetDpi);
+        assertFalse(DisplayScale.refineFromContent(first, 1440, 1696));
+        DisplayScale.Snapshot reopened = DisplayScale.resolveMeasured(1440, 1920, 0, 0, 0, 0, 1440, 1784, 160);
+        assertEquals(1696, reopened.usableH);
+        assertEquals(160, reopened.targetDpi);
+        assertFalse(DisplayScale.refineFromContent(reopened, 1440, 1696));
+    }
+
+    @Test public void sameDensityStillRecreatesWhenLayoutFamilyChanges() {
+        DisplayScale.Snapshot portrait = DisplayScale.resolve(1440, 1920, 0, 88, 0, 136, 1440, 1784, 160);
+        DisplayScale.Snapshot landscape = DisplayScale.resolve(2560, 1600, 0, 96, 0, 160, 2560, 1440, 160);
+        assertEquals(portrait.targetDpi, landscape.targetDpi);
+        assertTrue(portrait.needsRecreation(landscape));
+    }
+
 }

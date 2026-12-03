@@ -33,7 +33,8 @@ android {
         applicationId "com.catfish.battery"
         minSdk 28
         targetSdk 33
-        testInstrumentationRunner "com.catfish.battery.UiSmokeInstrumentation"
+        testInstrumentationRunner providers.gradleProperty("battery.testRunner")
+                .getOrElse("com.catfish.battery.UiSmokeInstrumentation")
         versionCode 40
         versionName "1.9.13"
         // shown in Settings > About

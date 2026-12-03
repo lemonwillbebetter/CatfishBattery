@@ -116,7 +116,7 @@ final class DataSheet {
         row("Model", "车型", v == null ? "" : v.optString("modelName"), modelSource,
                 "Detected from the head unit or vehicle model, or selected in Settings", "根据车机和车辆上报的型号识别，也可在设置中指定");
         String ch = d.optString("dataChannel", "evcc");
-        row("Data channel", "数据通道", "native".equals(ch) ? t("Built-in channels", "自有通道") : t("EVCC Open API (auto fallback)", "EVCC 开放 API（自动回退）"),
+        row("Data channel", "数据通道", "native".equals(ch) ? t("Built-in channels", "自有通道") : VehicleProfile.usesEvccOnlySignals() ? "EVCC Open API" : t("EVCC Open API (auto fallback)", "EVCC 开放 API（自动回退）"),
                 t("Settings", "设置"), "Switchable in Settings > Data connection", "可在 设置 › 数据连接 中切换");
         double gear = sigV(sig, "GEAR");
         row("Gear", "挡位", Double.isFinite(gear) ? gearName((int) gear) : "", src(sig, "GEAR"), "VehicleGear: P = 4, R = 2, N = 1, D = 8", "车辆挡位枚举：P=4，R=2，N=1，D=8");
@@ -131,6 +131,10 @@ final class DataSheet {
             row("Odometer", "总里程", f(odoVal, 1, " km"), odoSource,
                     "0.1 km from EVCC CAN when available; else the car's whole km, the tenth from the speed integrated since the counter last stepped",
                     "EVCC CAN 可用时精度 0.1 km；否则取车辆的整公里读数，十分位由上次进位后的车速积分得出");
+        } else if (VehicleProfile.usesBoschSignals()) {
+            row("Odometer", "总里程", f(odoVal, fineOdo ? 1 : 0, " km"), odoSource,
+                    "Distance reported in km by the vehicle; no additional scaling or integration",
+                    "车辆直接上报的累计公里数，不额外缩放或积分");
         } else {
             row("Odometer", "总里程", f(odoVal, fineOdo ? 1 : 0, " km"), odoSource,
                     VehicleProfile.usesE22hCapiSignals()
@@ -172,7 +176,12 @@ final class DataSheet {
         }
         row("Pack voltage", "电池包电压", f(volts, 1, " V"), source("battVoltageV", "HvBattUDc"), "Measured", "实测");
         row("Pack current", "电池包电流", f(amps, 1, " A"), source("battCurrentA", "HvBattIDc1"), VehicleProfile.hasVerifiedCurrentDirection() ? "Positive = out of the pack" : "Signed current as reported", VehicleProfile.hasVerifiedCurrentDirection() ? "正值为放电" : "保留车机上报的电流正负号");
-        row("Pack power", "电池包功率", f(volts * amps / 1000, 2, " kW"), "", "Voltage × current", "电压 × 电流");
+        if (VehicleProfile.showsBasicPackElectricalReadings()) {
+            row("Pack power (absolute)", "电池包功率（绝对值）", f(Math.abs(volts * amps) / 1000, 2, " kW"), "",
+                    "|Voltage × current| ÷ 1000", "|电压 × 电流| ÷ 1000");
+        } else {
+            row("Pack power", "电池包功率", f(volts * amps / 1000, 2, " kW"), "", "Voltage × current", "电压 × 电流");
+        }
         double hi = n(d, "cellMaxV"), lo = n(d, "cellMinV");
         row("Highest cell", "最高单体", f(hi * 1000, 0, " mV"), source("cellMaxV", "CellUMax"), "BMS's own maximum", "BMS 上报的最高单体电压");
         row("Lowest cell", "最低单体", f(lo * 1000, 0, " mV"), source("cellMinV", "CellUMin"), "BMS's own minimum", "BMS 上报的最低单体电压");

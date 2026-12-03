@@ -58,6 +58,70 @@ soft-keyboard behavior. Screenshots contain VM readings, never live-car evidence
 and stay under ignored `out/`. The sweep does not boot VMs, install packages,
 clear app data, reset settings or edit EVCC grants.
 
+## Read-only EVCC battery API audit
+
+`BatteryApiAuditInstrumentation` checks what the installed Catfish application can
+actually read through its existing EVCC grant. It does not grant permissions,
+change source switches, write vehicle properties, request diagnostic mode or
+operate the UI. This is an explicit device audit, separate from the VM-only UI
+runner above. Running Android instrumentation may replace the Catfish process;
+coordinate it with any other Catfish test and preserve app data. It does not
+restart EVCC, Tailcat or OEM services.
+
+Build the production APK and its matching test APK from the **same current
+checkout, version and signing configuration**, with the audit runner selected:
+
+```sh
+./gradlew :battery:assembleRelease :battery:assembleReleaseAndroidTest \
+  -Pbattery.testRunner=com.catfish.battery.BatteryApiAuditInstrumentation
+```
+
+The default runner remains `UiSmokeInstrumentation`. A previously built UI test
+APK is not the audit APK; an old audit APK must not be paired with a newer
+production APK. Verify the test APK's instrumentation component before running.
+Use the device's explicit serial and active Android user, preserve history and
+EVCC authorization with `install -r`, and use matching signers for both APKs:
+
+```sh
+adb -s <serial> install -r --user <active-user> <matching-release-apk>
+adb -s <serial> install -r --user <active-user> \
+  battery/build/outputs/apk/androidTest/release/battery-release-androidTest.apk
+adb -s <serial> shell pm list instrumentation
+adb -s <serial> shell am instrument --user <active-user> -w \
+  -e readOnlyAudit true \
+  com.catfish.battery.test/com.catfish.battery.BatteryApiAuditInstrumentation
+```
+
+Without `-e readOnlyAudit true`, the runner refuses to start the audit. EVCC API
+major version 1 and existing `PROPERTY_READ` plus `PROPERTY_DIRECTORY` permissions
+are required; missing access is reported, never changed automatically.
+
+The bounded scope is CAPI, VEHICLE_AIDL and ADAPT_API directories matching `batt`,
+`cell`, `charging_work` and `bms`. The G733 snapshot used for this investigation
+resolved **125 unique selectors**; this is an observed directory count, not a
+fixed result expected from every car. The implementation caps the collected
+selectors at 400, pages each query at most 25 times, and reads batches of 25 for
+three rounds with two seconds between rounds. It separately tries the seven
+known missing capacity, energy, BMS SOC and cell-extrema IDs at CAPI area0. It does
+not register a full-directory subscription or interpret an unavailable zero as a
+valid reading.
+
+The instrumentation result includes `path`, pointing to
+`battery-api-audit.json` under the target app's external files directory. Use that
+returned path rather than assuming an Android user storage location:
+
+```sh
+mkdir -p out/battery-api-audit
+adb -s <serial> pull <reported-path> out/battery-api-audit/battery-api-audit.json
+```
+
+`PASS <count> scoped read-only selectors` means the audit completed and saved its
+report. It does **not** mean all fields are supported, live or physically decoded
+correctly. Inspect descriptor source/name/area/type, initialization, status,
+source generation and repeated samples separately. The report contains private
+vehicle values and must remain under ignored `out/`; do not commit the report,
+screenshots, test APK or production APK.
+
 ## Legacy browser / disposable Android 11 checks
 
 These older tools cover retained HTML fixtures and the disposable `geely_a11`

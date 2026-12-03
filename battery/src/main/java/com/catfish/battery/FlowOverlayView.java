@@ -44,6 +44,9 @@ final class FlowOverlayView extends View {
     };
 
     private UiPalette palette;
+    private final boolean compact;
+    private int portraitSensors;
+    private PortraitSchematicLayout portraitLayout;
     private boolean allowMotion;
     private boolean running, reverseHv, v2l;
     private int routes;
@@ -52,9 +55,14 @@ final class FlowOverlayView extends View {
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        rebuildGeometry(w,h);
+    }
+
+    private void rebuildGeometry(int w,int h) {
         SchematicGeometry.Fit fit = SchematicGeometry.fit(w, h);
+        if (compact) portraitLayout=PortraitSchematicLayout.fit(w,h,VehicleProfile.showsPackSchematic(),portraitSensors,0);
         for (int route = 0; route < ROUTE_COUNT; route++) {
-            float[] p = FlowGeometry.points(route, fit);
+            float[] p = compact ? portraitLayout.route(route) : FlowGeometry.points(route, fit);
             paths[route] = p;
             lengths[route] = FlowGeometry.length(p);
             wires[route].rewind();
@@ -70,6 +78,7 @@ final class FlowOverlayView extends View {
     FlowOverlayView(Context context) {
         super(context);
         palette = UiPalette.of(context);
+        compact = ResponsiveUi.compact(context);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
 
         halo.setStyle(Paint.Style.FILL);
@@ -110,6 +119,10 @@ final class FlowOverlayView extends View {
     }
 
     void setData(JSONObject batteryData) {
+        if (compact) {
+            int sensors=CellsModel.sensorCount(batteryData != null && Boolean.TRUE.equals(batteryData.opt("streamConnected")) ? batteryData : null);
+            if (sensors!=portraitSensors) { portraitSensors=sensors;rebuildGeometry(getWidth(),getHeight()); }
+        }
         int active = 0;
         boolean reverse = false;
         int inlet = SchematicReadings.inlet(batteryData);
@@ -210,7 +223,7 @@ final class FlowOverlayView extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         if (!running || routes == 0) return;
-        float scale = FlowGeometry.scale(getWidth(), getHeight());
+        float scale = compact ? (portraitLayout==null?0:portraitLayout.scale) : FlowGeometry.scale(getWidth(), getHeight());
         if (scale <= 0) return;
 
         boolean moving = animator.isStarted();
@@ -226,7 +239,7 @@ final class FlowOverlayView extends View {
         float breath = moving ? 0.5f + 0.5f * (float) Math.sin(breathPhase * Math.PI * 2.0) : 0.7f;
 
         canvas.save();
-        canvas.translate(FlowGeometry.originX(getWidth(), scale), FlowGeometry.originY(getHeight(), scale));
+        if (!compact) canvas.translate(FlowGeometry.originX(getWidth(), scale), FlowGeometry.originY(getHeight(), scale));
         canvas.scale(scale, scale);
 
         boolean charging = !v2l && (routes & (1 << FlowGeometry.CHARGER)) != 0;

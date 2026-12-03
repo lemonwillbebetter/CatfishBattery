@@ -94,6 +94,47 @@ public class DataSheetTest {
         assertTrue(!DataSheet.csv(rows, "test").contains("0x293"));
     }
 
+    @Test public void basicPackPowerPageAndCsvStateMagnitudeInBothLanguages() throws Exception {
+        for (VehicleProfile.Model model : new VehicleProfile.Model[]{VehicleProfile.Model.G733, VehicleProfile.Model.G636}) {
+            VehicleProfile.setDetectedModel(model);
+            for (boolean chinese : new boolean[]{false, true}) {
+                I18n.setZh(chinese);
+                String title = chinese ? "电池包功率（绝对值）" : "Pack power (absolute)";
+                String how = chinese ? "|电压 × 电流| ÷ 1000" : "|Voltage × current| ÷ 1000";
+                for (double current : new double[]{-5, 5, 0}) {
+                    JSONObject data = new JSONObject().put("battVoltageV", 400).put("battCurrentA", current);
+                    DataSheet.Row page = find(DataSheet.rows(data, false), title);
+                    assertEquals(current == 0 ? "0.00 kW" : "2.00 kW", page.value);
+                    assertEquals(how, page.how);
+                    List<DataSheet.Row> exported = DataSheet.rows(data, true);
+                    DataSheet.Row export = find(exported, title);
+                    assertEquals(page.value, export.value);
+                    assertEquals(page.how, export.how);
+                    assertTrue(DataSheet.csv(exported, "test").contains(title + "," + page.value + ",," + how));
+                }
+                JSONObject missing = new JSONObject().put("battVoltageV", 400).put("battCurrentA", JSONObject.NULL);
+                assertTrue(!has(DataSheet.rows(missing, true), title));
+            }
+        }
+    }
+
+    @Test public void otherProfilesKeepSignedPowerAndTheirExistingFormula() throws Exception {
+        JSONObject data = new JSONObject().put("battVoltageV", 400).put("battCurrentA", -5);
+        for (VehicleProfile.Model model : new VehicleProfile.Model[]{VehicleProfile.Model.GALAXY_E5,
+                VehicleProfile.Model.LYNK_08, VehicleProfile.Model.XINGYUAN, VehicleProfile.Model.STARSHIP_7_2025}) {
+            VehicleProfile.reset();
+            VehicleProfile.setDetectedModel(model);
+            for (boolean chinese : new boolean[]{false, true}) {
+                I18n.setZh(chinese);
+                String title = chinese ? "电池包功率" : "Pack power";
+                DataSheet.Row row = find(DataSheet.rows(data, true), title);
+                assertEquals("-2.00 kW", row.value);
+                assertEquals(chinese ? "电压 × 电流" : "Voltage × current", row.how);
+                assertTrue(!has(DataSheet.rows(data, false), chinese ? "电池包功率（绝对值）" : "Pack power (absolute)"));
+            }
+        }
+    }
+
     @Test public void aLynk08LeavesOutWhatItNeverGivesAndEstimatesTheEnergyFromDrives() throws Exception {
         VehicleProfile.setDetectedModel(VehicleProfile.Model.LYNK_08);
         VehicleProfile.observeNominalWh(42_940);
